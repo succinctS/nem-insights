@@ -69,6 +69,9 @@ class FakeNemWeb:
         self.files: dict[str, bytes] = {}
         self.requests: list[str] = []
         self.failures: list[int] = []
+        self.publish_generators()
+
+    def publish_generators(self) -> None:
         name = "CO2EII_AVAILABLE_GENERATORS_2026_51_20261223091933.CSV"
         self.files[f"/REPORTS/CURRENT/CDEII/{name}"] = generator_report().encode()
 

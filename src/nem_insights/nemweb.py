@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from urllib.parse import urljoin
 
 import httpx
@@ -25,6 +26,13 @@ class NotPublishedError(Exception):
     """NEMWeb answered 404: the file is not there yet, or has aged out."""
 
 
+class ThrottledError(Exception):
+    """NEMWeb answered 403, which it does when requests come too fast.
+
+    Not retried: the client backs off by stopping, and the next run resumes.
+    """
+
+
 def _is_transient(error: BaseException) -> bool:
     if isinstance(error, httpx.HTTPStatusError):
         return error.response.status_code == 429 or error.response.status_code >= 500
@@ -40,6 +48,7 @@ class NemWebClient:
         transport: httpx.BaseTransport | None = None,
         attempts: int = 5,
         max_wait: float = 60,
+        request_gap: float = config.REQUEST_GAP_SECONDS,
     ) -> None:
         self._http = httpx.Client(
             transport=transport,
@@ -49,6 +58,8 @@ class NemWebClient:
         )
         self._attempts = attempts
         self._max_wait = max_wait
+        self._request_gap = request_gap
+        self._next_request = 0.0
 
     def __enter__(self) -> NemWebClient:
         return self
@@ -67,9 +78,13 @@ class NemWebClient:
         return retrying(self._get_once, url)
 
     def _get_once(self, url: str) -> httpx.Response:
+        time.sleep(max(0.0, self._next_request - time.monotonic()))
+        self._next_request = time.monotonic() + self._request_gap
         response = self._http.get(url)
         if response.status_code == 404:
             raise NotPublishedError(url)
+        if response.status_code == 403:
+            raise ThrottledError(url)
         response.raise_for_status()
         return response
 

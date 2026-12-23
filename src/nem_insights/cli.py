@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import pipeline
 from .config import DATA_DIR, nem_today
-from .nemweb import NemWebClient, NotPublishedError
+from .nemweb import NemWebClient, NotPublishedError, ThrottledError
 from .quality import QualityError
 from .sql import connect
 
@@ -20,16 +20,20 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--data-dir", type=Path, default=DATA_DIR)
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="load one day, a range of days, or the live day")
-    run.add_argument("--date", type=date.fromisoformat, help="default: two days ago, NEM time")
+    run.add_argument(
+        "--date",
+        type=date.fromisoformat,
+        help="default: two days ago, or with --current, yesterday and today",
+    )
     run.add_argument("--to", type=date.fromisoformat, help="last day of a backfill")
-    run.add_argument("--current", action="store_true", help="today and yesterday, 5-minute files")
+    run.add_argument("--current", action="store_true", help="use the live 5-minute files")
     show = commands.add_parser("show", help="print the summary of a loaded day")
     show.add_argument("--date", type=date.fromisoformat, required=True)
     return parser
 
 
 def _days(args: argparse.Namespace) -> list[date]:
-    if args.current:
+    if args.current and not args.date:
         return [nem_today() - timedelta(days=1), nem_today()]
     first = args.date or nem_today() - timedelta(days=2)
     last = args.to or first
@@ -45,6 +49,11 @@ def _run(args: argparse.Namespace) -> int:
             except NotPublishedError as error:
                 print(f"{day}: not on NEMWeb: {error}", file=sys.stderr)
                 failed = True
+            except ThrottledError as error:
+                print(
+                    f"{day}: NEMWeb refused the request, try again later: {error}", file=sys.stderr
+                )
+                return 1
             except QualityError as error:
                 print(error, file=sys.stderr)
                 failed = True
@@ -66,20 +75,21 @@ def _show(args: argparse.Namespace) -> int:
             f"""select region_id, intervals, avg_rrp, min_rrp, max_rrp, negative_intervals,
                 spike_intervals, avg_demand_mw, max_demand_mw
                 from read_parquet('{gold}/region_day/{partition}/data.parquet')"""
-        ).show()
+        ).show(max_width=160)
         print("NEM energy by fuel (GWh). Excludes rooftop solar.")
         connection.sql(
             f"""select fuel_group, round(sum(generation_mw) / 12000, 2) as generated_gwh,
-                round(sum(consumption_mw) / 12000, 2) as consumed_gwh,
+                round(-sum(consumption_mw) / 12000, 2) + 0 as consumed_gwh,
                 round(100 * sum(generation_mw) / sum(sum(generation_mw)) over (), 1) as share_pct
                 from read_parquet('{gold}/fuel_mix_interval/{partition}/data.parquet')
                 group by 1 order by 2 desc"""
-        ).show()
+        ).show(max_width=160)
         print("Price spike events")
         connection.sql(
-            f"""select * from read_parquet('{gold}/price_spike_event/data.parquet')
+            f"""select region_id, start_time, end_time, duration_minutes, peak_rrp, avg_rrp
+                from read_parquet('{gold}/price_spike_event/data.parquet')
                 where start_time >= '{args.date}' and start_time < date '{args.date}' + 1"""
-        ).show()
+        ).show(max_width=160)
     return 0
 
 

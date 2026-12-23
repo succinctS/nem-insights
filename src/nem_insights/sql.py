@@ -12,7 +12,8 @@ SILVER_TABLES = ("dispatch_price", "dispatch_region", "unit_scada", "generator")
 
 
 def connect() -> duckdb.DuckDBPyConnection:
-    return duckdb.connect(":memory:")
+    """One thread, because parallel sums of floats differ in the last digit between runs."""
+    return duckdb.connect(":memory:", config={"threads": 1})
 
 
 def silver_day(root: Path, day: date) -> duckdb.DuckDBPyConnection:

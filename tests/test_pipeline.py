@@ -7,8 +7,10 @@ import pytest
 from fake_nemweb import DAY, dispatch_report, intervals
 
 from nem_insights import mms, pipeline
+from nem_insights.bronze import BronzeStore
 from nem_insights.config import market_date
-from nem_insights.nemweb import NotPublishedError
+from nem_insights.gold import build
+from nem_insights.nemweb import NemWebClient, NotPublishedError, ThrottledError
 from nem_insights.quality import QualityError
 
 
@@ -65,7 +67,7 @@ def test_retries_give_up_and_other_errors_are_not_retried(nemweb, client):
         client.get("https://example.test/x")
     assert len(nemweb.requests) == 3
     nemweb.failures = [403]
-    with pytest.raises(httpx.HTTPStatusError):
+    with pytest.raises(ThrottledError):
         client.get("https://example.test/x")
     assert len(nemweb.requests) == 4
 
@@ -136,6 +138,24 @@ def test_live_day_loads_new_intervals_then_the_archive_replaces_it(tmp_path, nem
     assert len(gold(tmp_path, "region_interval")) == 288 * 5
 
 
+def test_throttled_live_load_keeps_what_it_has_and_resumes(tmp_path, nemweb, client):
+    nemweb.publish_current(intervals()[:4])
+    handler = nemweb.handler
+    refused = f"{intervals()[2]:%Y%m%d%H%M}"
+
+    def throttle(request):
+        if "DISPATCHIS" in request.url.path and refused in request.url.path:
+            return httpx.Response(403)
+        return handler(request)
+
+    transport = httpx.MockTransport(throttle)
+    with NemWebClient(transport, max_wait=0, request_gap=0) as throttled:
+        BronzeStore(tmp_path).land_current(throttled, DAY)
+    assert len(list((tmp_path / "bronze").rglob("*.zip"))) == 2
+    pipeline.run_day(tmp_path, client, DAY, current=True)
+    assert len(gold(tmp_path, "region_interval")) == 20
+
+
 def test_midnight_belongs_to_the_day_before():
     assert market_date(datetime(2026, 12, 22, 0, 0)) == DAY
     assert market_date(datetime(2026, 12, 21, 0, 5)) == DAY
@@ -145,3 +165,20 @@ def test_truncated_report_is_rejected():
     text = dispatch_report(intervals()[0])
     with pytest.raises(mms.MmsFormatError, match="truncated"):
         mms.parse("\n".join(text.splitlines()[:-2]))
+
+
+def test_rebuild_is_identical_at_the_size_of_a_real_day(tmp_path, nemweb, client, monkeypatch):
+    fuels = ("Wind", "Solar", "Hydro", "Black coal")
+    # Totals that land on a rounding boundary show any change in the order of the sums.
+    units = {f"U{n:03d}": ("NSW1", fuels[n % 4], 0.1 * n + 0.0005) for n in range(500)}
+    monkeypatch.setattr("fake_nemweb.UNITS", units)
+    nemweb.files = {k: v for k, v in nemweb.files.items() if "CDEII" not in k}
+    nemweb.publish_generators()
+    nemweb.publish_archive()
+    pipeline.run_day(tmp_path, client, DAY)
+    path = tmp_path / "gold" / "fuel_mix_interval" / f"market_date={DAY}" / "data.parquet"
+    contents = set()
+    for _ in range(6):
+        build(tmp_path, DAY)
+        contents.add(path.read_bytes())
+    assert len(contents) == 1

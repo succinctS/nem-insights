@@ -5,7 +5,7 @@ Status: Proposed, 2026-12-23
 ## Context
 
 A year of the three datasets is small: about 0.5 million region intervals and roughly 50 million
-unit readings. Data arrives in one batch every five minutes from one writer. Readers are
+unit readings. Data arrives in small batches from one writer. Readers are
 anonymous visitors to a dashboard. The platform must be cheap to leave running.
 
 ## Decision

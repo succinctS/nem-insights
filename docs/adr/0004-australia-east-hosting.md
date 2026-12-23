@@ -9,18 +9,20 @@ and read-only.
 
 ## Decision
 
-- A scheduled **Container Apps job** runs the pipeline every five minutes, and a daily run loads the
-  archive.
+- A scheduled **Container Apps job** runs the pipeline every 15 minutes, and a daily run loads the
+  archive. Running every five minutes would triple the compute and most of the storage operations for
+  data that is ten minutes fresher.
 - One **storage account** holds the three layers and serves the site from its static website
   endpoint.
 - The job uses a **managed identity** to reach storage, so there is no secret to keep.
+- The container image is held in **GitHub's container registry**, which is free for public images.
+  Azure Container Registry would add about AUD 7.60 a month. The image holds only public code.
 - **Application Insights** and Log Analytics collect logs and alerts, with a daily cap.
 
 ## Alternatives
 
 - **Azure Static Web Apps.** The usual choice for a static site, but it can be created in only five
-  regions. Microsoft's documentation should be checked again before deployment, because Australia
-  East was not among them at last check, and the shared rule allows only Australia East.
+  regions, and [Australia East is not one of them](https://github.com/microsoft/azure-skills/blob/main/skills/azure-validate/references/region-availability.md).
 - **Azure Functions** on a timer. It would work. A container runs the same image locally and in
   Azure and has no execution time limit to design around for backfills.
 - **Container App serving the site.** It offers a free certificate for a custom domain, at the cost

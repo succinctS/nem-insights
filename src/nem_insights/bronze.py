@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .config import FEEDS, GENERATORS_URL, Feed, market_date
 from .files import write_atomic
-from .nemweb import NemWebClient, NotPublishedError
+from .nemweb import NemWebClient, NotPublishedError, ThrottledError
 
 log = logging.getLogger(__name__)
 _INTERVAL = re.compile(r"_(\d{12})_")
@@ -95,6 +95,9 @@ class BronzeStore:
                     self.fetch(client, url, self._current_dir(feed, day) / name)
                 except NotPublishedError:
                     log.warning("%s aged out between listing and download", name)
+                except ThrottledError:
+                    log.warning("NEMWeb is refusing requests; the next run resumes at %s", name)
+                    return
 
     def land_generators(self, client: NemWebClient) -> BronzeFile:
         """Land the newest weekly generator list. Its versioned name never changes content."""

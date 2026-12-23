@@ -29,6 +29,8 @@ days and daily archives for about a year, so a raw file missed today may be gone
 ## Consequences
 
 - Running a day twice gives the same files. A test compares their hashes.
+- DuckDB runs on one thread. With several, sums of decimals were added in a different order each time
+  and the last digit could change. The data is small enough that this costs well under a second.
 - A parsing bug is fixed by rebuilding from bronze, without downloading again.
 - Each live run repeats up to a day of parsing, which takes seconds.
 - Azure Blob Storage has no multi-file transaction. A reader could briefly see one gold table

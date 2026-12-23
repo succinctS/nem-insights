@@ -25,7 +25,11 @@ Live loads read the `CURRENT` directories. Backfills read the daily zips in `ARC
 - Rooftop solar is not metered by unit, so it is **not in the fuel mix**. AEMO publishes a separate
   half-hourly estimate in `ROOFTOP_PV`. It should be the next feed added, because rooftop solar is
   a large share of daytime supply.
-- Units missing from the generator list cannot be given a fuel. A quality check reports their share
-  of output.
+- Units missing from the generator list cannot be given a fuel, so they are left out of the mix. A
+  quality check reports their share. On 21 December 2026 it was 0.56% of metered megawatts, mostly
+  pumps, whose load the feed reports as a positive number, and a few hydro units.
+- NEMWeb starts answering 403 when requests come too fast. It did so after about 490 downloads at
+  three a second. The client now leaves a second between requests, stops when refused, and resumes on
+  the next run.
 - The newest generator list is applied to every day loaded, including backfills. A unit that has
   since been removed from the list would be unmapped.
