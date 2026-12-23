@@ -23,20 +23,32 @@ GOLD_INPUTS = {
     "region_interval": ["silver.dispatch_price", "silver.dispatch_region"],
     "fuel_mix_interval": ["silver.unit_scada", "silver.rooftop_pv", "silver.generator"],
     "region_day": ["gold.region_interval"],
+    "interconnector_interval": ["silver.dispatch_interconnector"],
+    "constraint_day": ["silver.dispatch_constraint"],
+    "fcas_day": ["silver.dispatch_price"],
+    "battery_day": ["silver.unit_scada", "silver.generator", "gold.region_interval"],
     "price_spike_event": ["gold.region_interval"],
+    "price_spike_constraint": ["gold.price_spike_event", "silver.dispatch_constraint"],
+    "price_spike_station": ["gold.price_spike_event", "silver.unit_scada", "silver.generator"],
 }
 
 
-def run_day(root: Path, client: NemWebClient, day: date, *, current: bool = False) -> dict:
-    """Load one day. Safe to repeat: finished downloads are skipped, partitions replaced."""
+def run_day(root: Path, client: NemWebClient | None, day: date, *, current: bool = False) -> dict:
+    """Load one day. Safe to repeat: finished downloads are skipped, partitions replaced.
+
+    With no client, silver and gold are rebuilt from the files already in bronze.
+    """
     started = datetime.now(UTC)
     bronze = BronzeStore(root)
-    if current and not bronze.has_archive(day):
-        bronze.land_current(client, day)
+    if client is None:
+        generators, rooftop = bronze.landed_generators(), bronze.landed_rooftop(day)
     else:
-        bronze.land_archive(client, day)
-    generators = bronze.land_generators(client)
-    rooftop = bronze.land_rooftop(client, day)
+        if current and not bronze.has_archive(day):
+            bronze.land_current(client, day)
+        else:
+            bronze.land_archive(client, day)
+        generators = bronze.land_generators(client)
+        rooftop = bronze.land_rooftop(client, day)
 
     silver_outputs, inputs = silver.build(root, bronze, generators, rooftop, day)
     with silver_day(root, day) as connection:

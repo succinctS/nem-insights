@@ -1,12 +1,12 @@
 # 0003: Which NEMWeb feeds to load
 
-Status: Proposed, 2026-12-23
+Status: Accepted, 2026-12-23
 
 ## Decision
 
 | Need | Feed | Reason |
 | --- | --- | --- |
-| Price, demand, interchange | `DispatchIS_Reports` | One file has both price and region summary for an interval |
+| Price, demand, interchange, interconnector limits, binding constraints, frequency prices, wind and solar availability | `DispatchIS_Reports` | One file has them all for an interval |
 | Output by unit | `Dispatch_SCADA` | Published every five minutes, on the same day |
 | Rooftop solar | `ROOFTOP_PV/ACTUAL`, measurement type | AEMO's own half-hourly estimate by region |
 | Unit to fuel and region | `CDEII/CO2EII_AVAILABLE_GENERATORS` | Machine-readable, weekly, and on the same site |

@@ -9,6 +9,18 @@ export const REGION_NAMES: Record<Region, string> = {
 };
 export const code = (region: Region) => region.slice(0, -1);
 
+/** Positive flow goes from the first region to the second. */
+export const LINKS = [
+  { id: "NSW1-QLD1", name: "QNI", from: "NSW1", to: "QLD1" },
+  { id: "N-Q-MNSP1", name: "Terranora", from: "NSW1", to: "QLD1" },
+  { id: "VIC1-NSW1", name: "VNI", from: "VIC1", to: "NSW1" },
+  { id: "V-SA", name: "Heywood", from: "VIC1", to: "SA1" },
+  { id: "V-S-MNSP1", name: "Murraylink", from: "VIC1", to: "SA1" },
+  { id: "NSW1-SA1", name: "Project EnergyConnect", from: "NSW1", to: "SA1" },
+  { id: "T-V-MNSP1", name: "Basslink", from: "TAS1", to: "VIC1" },
+] as const satisfies readonly { id: string; name: string; from: Region; to: Region }[];
+export type LinkId = (typeof LINKS)[number]["id"];
+
 /** Stacking order, bottom to top. Neighbours were checked for colour-blind separation. */
 export const FUELS = [
   { name: "Brown coal", colour: "var(--fuel-brown)", groups: ["Brown coal"] },
@@ -29,6 +41,20 @@ export interface Day {
   flow: Record<Region, Values>;
   fuel: Record<Region, Record<string, Values>>;
   charging: Record<Region, Values>;
+  weather: Record<Region, Record<"wind_available" | "wind_used" | "solar_available" | "solar_used" | "stored", Values>>;
+}
+export type Held = "export" | "import" | "fixed" | "closed";
+export interface NetworkDay {
+  date: string;
+  links: Record<LinkId, { flow: Values; export: Values; import: Values; held: [number, number, Held, string | null][] }>;
+}
+export interface Daily {
+  /** Day, region, service, average and highest price. */
+  fcas: [string, Region, string, number, number][];
+  /** Day, constraint, intervals bound, average marginal value. */
+  constraints: [string, string, number, number][];
+  /** For each day: sold MWh, bought MWh, sales, purchases, peak MW. */
+  batteries: { name: string; region: Region; days: Record<string, [number, number, number, number, number]> }[];
 }
 export interface Spike {
   region: Region;
@@ -37,6 +63,10 @@ export interface Spike {
   minutes: number;
   peak: number;
   average: number;
+  /** Name, fuel, and MW an hour before and at the start. */
+  stations: [string, string, number, number][];
+  /** Constraint, intervals bound, average marginal value. */
+  constraints: [string, number, number][];
 }
 export interface Run {
   date: string;
@@ -46,11 +76,20 @@ export interface Run {
   notes: string[];
   finished_at: string;
 }
+/** One day's load: every check, and what each table was built from. */
+export interface RunDetail {
+  date: string;
+  started_at: string;
+  finished_at: string;
+  checks: { name: string; severity: "error" | "warning"; passed: boolean; observed: string; expected: string }[];
+  tables: { name: string; rows: number; sha256: string; inputs: { name: string; files: number; url: string | null }[] }[];
+}
 export interface Index {
   attribution: string;
   exported_at: string;
   days: string[];
   price_cap: number;
+  cumulative_price_threshold: number | null;
   spike_threshold: number;
   spikes: Spike[];
   runs: Run[];
@@ -66,6 +105,24 @@ export async function load(): Promise<{ index: Index; days: Day[] }> {
   const index = await json<Index>("./data/index.json");
   return { index, days: await Promise.all(index.days.map((d) => json<Day>(`./data/days/${d}.json`))) };
 }
+
+export const loadRun = (day: string) => json<RunDetail>(`./data/runs/${day}.json`);
+export const loadDaily = () => json<Daily>("./data/daily.json");
+export const loadNetwork = (days: string[]) => Promise.all(days.map((d) => json<NetworkDay>(`./data/network/${d}.json`)));
+
+const SMALL = new Set(["and", "of", "the"]);
+const KEEP = new Set(["BESS", "NSW", "SA", "QLD", "PS", "II", "A", "B", "C"]);
+/** AEMO's station names mix capitals and long forms. */
+export const station = (name: string) =>
+  name
+    .replace(/\(BESS\)/i, "")
+    .replace(/Battery Energy Storage System|Battery Storage System|Energy Storage System/i, "Battery")
+    .replace(/ (Power Station|Connection)\b/i, "")
+    .replace(/"/g, "")
+    .trim()
+    .split(/\s+/)
+    .map((w) => (w === w.toUpperCase() && w.length > 1 && !KEEP.has(w) && !/\d/.test(w) ? (SMALL.has(w.toLowerCase()) ? w.toLowerCase() : w[0] + w.slice(1).toLowerCase()) : w))
+    .join(" ");
 
 export const MINUTE = 60_000;
 /** NEM time has no daylight saving, so it is carried as if it were UTC and shown unshifted. */

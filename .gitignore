@@ -10,3 +10,6 @@ dist/
 /site/node_modules/
 /site/dist/
 /site/public/data/
+/site/e2e/data/
+/site/test-results/
+/site/playwright-report/

@@ -14,7 +14,14 @@ import pyarrow as pa
 
 from . import mms
 from .bronze import BronzeFile, BronzeStore, read_reports
-from .config import DISPATCH_IS, DISPATCH_SCADA, FUEL_GROUPS, REGIONS, market_date
+from .config import (
+    DISPATCH_IS,
+    DISPATCH_SCADA,
+    FCAS_MARKETS,
+    FUEL_GROUPS,
+    REGIONS,
+    market_date,
+)
 from .files import write_parquet
 
 log = logging.getLogger(__name__)
@@ -22,12 +29,23 @@ log = logging.getLogger(__name__)
 _TS, _S, _F, _I = pa.timestamp("s"), pa.string(), pa.float64(), pa.int32()
 PRICE = pa.schema(
     [("interval_end", _TS), ("region_id", _S), ("intervention", _I), ("rrp", _F),
-     ("source_file", _S)]
+     *((f"{market.lower()}_rrp", _F) for market in FCAS_MARKETS), ("source_file", _S)]
 )  # fmt: skip
 REGION = pa.schema(
     [("interval_end", _TS), ("region_id", _S), ("intervention", _I), ("total_demand_mw", _F),
      ("available_generation_mw", _F), ("dispatchable_generation_mw", _F),
-     ("net_interchange_mw", _F), ("source_file", _S)]
+     ("net_interchange_mw", _F), ("wind_available_mw", _F), ("wind_dispatched_mw", _F),
+     ("solar_available_mw", _F), ("solar_dispatched_mw", _F), ("battery_stored_mwh", _F),
+     ("source_file", _S)]
+)  # fmt: skip
+INTERCONNECTOR = pa.schema(
+    [("interval_end", _TS), ("interconnector_id", _S), ("intervention", _I), ("flow_mw", _F),
+     ("metered_flow_mw", _F), ("losses_mw", _F), ("export_limit_mw", _F), ("import_limit_mw", _F),
+     ("export_constraint_id", _S), ("import_constraint_id", _S), ("source_file", _S)]
+)  # fmt: skip
+CONSTRAINT = pa.schema(
+    [("interval_end", _TS), ("constraint_id", _S), ("intervention", _I),
+     ("marginal_value", _F), ("rhs", _F), ("source_file", _S)]
 )  # fmt: skip
 SCADA = pa.schema(
     [("interval_end", _TS), ("duid", _S), ("scada_mw", _F), ("source_file", _S)]
@@ -53,35 +71,78 @@ def _table(rows: dict[tuple, dict], schema: pa.Schema) -> pa.Table:
     return pa.Table.from_pylist([rows[key] for key in sorted(rows)], schema=schema)
 
 
-def _dispatch(files: list[BronzeFile], day: date) -> tuple[pa.Table, pa.Table]:
-    prices: dict[tuple, dict] = {}
-    regions: dict[tuple, dict] = {}
+def _price(row: dict[str, str]) -> dict:
+    fcas = {f"{market.lower()}_rrp": _number(row[f"{market}RRP"]) for market in FCAS_MARKETS}
+    return {"region_id": row["REGIONID"], "rrp": _number(row["RRP"]), **fcas}
+
+
+def _region(row: dict[str, str]) -> dict:
+    return {
+        "region_id": row["REGIONID"],
+        "total_demand_mw": _number(row["TOTALDEMAND"]),
+        "available_generation_mw": _number(row["AVAILABLEGENERATION"]),
+        "dispatchable_generation_mw": _number(row["DISPATCHABLEGENERATION"]),
+        "net_interchange_mw": _number(row["NETINTERCHANGE"]),
+        # UIGF is AEMO's forecast of what the weather allows, before any limit or offer.
+        "wind_available_mw": _number(row["SS_WIND_UIGF"]),
+        "wind_dispatched_mw": _number(row["SS_WIND_CLEAREDMW"]),
+        "solar_available_mw": _number(row["SS_SOLAR_UIGF"]),
+        "solar_dispatched_mw": _number(row["SS_SOLAR_CLEAREDMW"]),
+        "battery_stored_mwh": _number(row["BDU_ENERGY_STORAGE"]),
+    }
+
+
+def _interconnector(row: dict[str, str]) -> dict:
+    return {
+        "interconnector_id": row["INTERCONNECTORID"],
+        "flow_mw": _number(row["MWFLOW"]),
+        "metered_flow_mw": _number(row["METEREDMWFLOW"]),
+        "losses_mw": _number(row["MWLOSSES"]),
+        "export_limit_mw": _number(row["EXPORTLIMIT"]),
+        "import_limit_mw": _number(row["IMPORTLIMIT"]),
+        "export_constraint_id": row["EXPORTGENCONID"],
+        "import_constraint_id": row["IMPORTGENCONID"],
+    }
+
+
+def _constraint(row: dict[str, str]) -> dict | None:
+    """A binding constraint. The other 900 or so in each report had no effect on the result."""
+    value = _number(row["MARGINALVALUE"])
+    if not value:
+        return None
+    return {
+        "constraint_id": row["CONSTRAINTID"], "marginal_value": value, "rhs": _number(row["RHS"]),
+    }  # fmt: skip
+
+
+# Silver table: the AEMO table it comes from, its key beside time and intervention, its reader
+# and its schema.
+DISPATCH_TABLES = {
+    "dispatch_price": ("DISPATCH.PRICE", "region_id", _price, PRICE),
+    "dispatch_region": ("DISPATCH.REGIONSUM", "region_id", _region, REGION),
+    "dispatch_interconnector": (
+        "DISPATCH.INTERCONNECTORRES", "interconnector_id", _interconnector, INTERCONNECTOR,
+    ),
+    "dispatch_constraint": ("DISPATCH.CONSTRAINT", "constraint_id", _constraint, CONSTRAINT),
+}  # fmt: skip
+
+
+def _dispatch(files: list[BronzeFile], day: date) -> dict[str, pa.Table]:
+    found: dict[str, dict[tuple, dict]] = {name: {} for name in DISPATCH_TABLES}
     # Reports arrive sorted by name, which ends in AEMO's sequence number. A later file for
     # the same key is a correction, so it wins.
-    for name, text in read_reports(files):
-        tables = mms.parse(text, name)
-        for row in tables.get("DISPATCH.PRICE", []):
-            end = _timestamp(row["SETTLEMENTDATE"])
-            if market_date(end) != day:
-                continue
-            key = (end, row["REGIONID"], int(float(row["INTERVENTION"])))
-            prices[key] = {
-                "interval_end": key[0], "region_id": key[1], "intervention": key[2],
-                "rrp": _number(row["RRP"]), "source_file": name,
-            }  # fmt: skip
-        for row in tables.get("DISPATCH.REGIONSUM", []):
-            end = _timestamp(row["SETTLEMENTDATE"])
-            if market_date(end) != day:
-                continue
-            key = (end, row["REGIONID"], int(float(row["INTERVENTION"])))
-            regions[key] = {
-                "interval_end": key[0], "region_id": key[1], "intervention": key[2],
-                "total_demand_mw": _number(row["TOTALDEMAND"]),
-                "available_generation_mw": _number(row["AVAILABLEGENERATION"]),
-                "dispatchable_generation_mw": _number(row["DISPATCHABLEGENERATION"]),
-                "net_interchange_mw": _number(row["NETINTERCHANGE"]), "source_file": name,
-            }  # fmt: skip
-    return _table(prices, PRICE), _table(regions, REGION)
+    for file, text in read_reports(files):
+        report = mms.parse(text, file)
+        for name, (source, key, read, _) in DISPATCH_TABLES.items():
+            for row in report.get(source, []):
+                end = _timestamp(row["SETTLEMENTDATE"])
+                if market_date(end) != day or (values := read(row)) is None:
+                    continue
+                run = int(float(row["INTERVENTION"]))
+                found[name][end, values[key], run] = {
+                    "interval_end": end, "intervention": run, "source_file": file, **values,
+                }  # fmt: skip
+    return {name: _table(found[name], spec[3]) for name, spec in DISPATCH_TABLES.items()}
 
 
 def _scada(files: list[BronzeFile], day: date) -> pa.Table:
@@ -138,10 +199,8 @@ def build(
     """Rebuild every silver table for a day. Returns the outputs and their bronze inputs."""
     dispatch_files = bronze.files_for(DISPATCH_IS, day)
     scada_files = bronze.files_for(DISPATCH_SCADA, day)
-    prices, regions = _dispatch(dispatch_files, day)
     tables = {
-        "dispatch_price": (prices, dispatch_files),
-        "dispatch_region": (regions, dispatch_files),
+        **{name: (table, dispatch_files) for name, table in _dispatch(dispatch_files, day).items()},
         "unit_scada": (_scada(scada_files, day), scada_files),
         "rooftop_pv": (_rooftop(rooftop, day), rooftop),
         "generator": (_generators(generators), [generators]),

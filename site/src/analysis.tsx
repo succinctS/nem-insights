@@ -1,8 +1,9 @@
 import { scaleLinear } from "d3-scale";
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { setCursor, useCursor } from "./cursor";
-import { MINUTE, REGIONS, REGION_NAMES, clock, code, dollars, fullDay, nem, percent, whole, type Index, type Region } from "./data";
-import { BATTERY, HALF, PER_DAY, duration, extent, mean, profile, shares, spread, summary, type Model, type Span } from "./model";
+import { MINUTE, REGIONS, REGION_NAMES, clock, code, dollars, fullDay, nem, percent, whole, type Daily, type Region } from "./data";
+import { At, Frame, linear } from "./frame";
+import { BATTERY, HALF, PER_DAY, duration, extent, mean, profile, shares, spread, summary, type Model, type Span, cumulative } from "./model";
 import { FUELS } from "./data";
 import { YAxis, fillTo, path, priceScale, priceTick, useTheme, useWidth } from "./plot";
 
@@ -22,7 +23,7 @@ export const BANDS: [number, string, string][] = [
   [300, "150 to 300", "--heat-5"],
   [Infinity, "300 or more", "--heat-6"],
 ];
-const band = (price: number) => BANDS.findIndex(([below]) => price < below);
+export const band = (price: number) => BANDS.findIndex(([below]) => price < below);
 
 export function RegionTable({ model, region, span, threshold, onSelect }: Props & { threshold: number; onSelect: (region: Region) => void }) {
   const rows = useMemo(() => REGIONS.map((r) => ({ r, ...summary(model.regions[r], span, threshold) })), [model, span, threshold]);
@@ -524,57 +525,123 @@ export function Spreads({ model, region, span }: Props) {
           ))}
         </tbody>
       </table>
-      <p className="foot">Row price minus column price, on average. The percentage is the share of time they were more than $10 apart, which mostly means the link between them was full or losses were high.</p>
+      <p className="foot">Row price minus column price, on average. The percentage is the share of time they were more than $10 apart. The Network view shows which links were at a limit.</p>
     </>
   );
 }
 
-export function Spikes({ index, model, region, span, onPick }: Props & { index: Index; onPick: (day: number) => void }) {
-  const [all, setAll] = useState(false);
-  const time = (n: number) => model.start + n * 5 * MINUTE;
-  const list = useMemo(
-    () => index.spikes.filter((s) => nem(s.end) > time(span.from) && nem(s.start) < time(span.to)).sort((a, b) => b.peak - a.peak),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [index, model, span],
-  );
-  if (!list.length) return <p className="empty">No price reached {dollars(index.spike_threshold)}/MWh in this period.</p>;
+const SERVICES = [
+  ["1sec", "1 second"],
+  ["6sec", "6 seconds"],
+  ["60sec", "60 seconds"],
+  ["5min", "5 minutes"],
+  ["reg", "Regulation"],
+] as const;
+
+/** Average and highest price of each frequency service in the region. */
+export function Frequency({ model, region, span, daily }: Props & { daily: Daily }) {
+  const cells = useMemo(() => {
+    const [first, last] = [model.start + span.from * 5 * MINUTE, model.start + span.to * 5 * MINUTE];
+    const found = new Map<string, { sum: number; count: number; high: number }>();
+    for (const [day, r, service, average, high] of daily.fcas) {
+      if (r !== region || nem(day) + PER_DAY * 5 * MINUTE <= first || nem(day) >= last) continue;
+      const cell = found.get(service) ?? { sum: 0, count: 0, high: 0 };
+      found.set(service, { sum: cell.sum + average, count: cell.count + 1, high: Math.max(cell.high, high) });
+    }
+    return found;
+  }, [model, region, span, daily]);
+  const average = (key: string) => {
+    const c = cells.get(key);
+    return c ? c.sum / c.count : NaN;
+  };
+  const top = Math.max(0.01, ...[...cells.keys()].map(average));
   return (
     <>
-      <div className="scroll">
-        <table className="spikes">
+      <table className="spreads frequency">
+        <thead>
+          <tr>
+            <th aria-label="Service" />
+            <th>Raise</th>
+            <th>Lower</th>
+          </tr>
+        </thead>
+        <tbody>
+          {SERVICES.map(([key, name]) => (
+            <tr key={key}>
+              <th scope="row">{name}</th>
+              {["raise", "lower"].map((way) => (
+                <td key={way} style={{ background: `color-mix(in oklab, var(--fuel-black) ${Math.round((average(way + key) / top) * 40) || 0}%, var(--panel))` }}>
+                  <b>{dollars(average(way + key), 2)}</b>
+                  <small>high {dollars(cells.get(way + key)?.high ?? NaN, 2)}</small>
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="foot">Average price for each megawatt kept ready, in $/MW for each hour. Raise services add power when frequency falls, and lower services remove it. Whole days only.</p>
+    </>
+  );
+}
+
+/** How close each region came to the point where AEMO steps in and caps prices. */
+export function CumulativePrice({ model, region, span, threshold }: Props & { threshold: number }) {
+  const sums = useMemo(() => REGIONS.map((r) => ({ r, sum: cumulative(model.regions[r].price) })), [model]);
+  const cut = sums.map(({ r, sum }) => {
+    const known = sum.subarray(span.from, span.to).filter((v) => !Number.isNaN(v));
+    return { r, low: Math.min(...known), high: Math.max(...known) };
+  });
+  const top = Math.max(...cut.map((c) => c.high));
+  if (!Number.isFinite(top)) return <p className="empty">This needs seven days of prices before the period shown. Choose a later one.</p>;
+  const thousands = (v: number) => `${v < 0 ? "−" : ""}$${whole(Math.abs(v) / 1000)}k`;
+  return (
+    <div className="split">
+      <div>
+        <At model={model} span={span} rest={`${REGION_NAMES[region]} in red, other regions in grey`}>
+          {(at) => sums.map(({ r, sum }) => `${code(r)} ${Number.isNaN(sum[at]!) ? "–" : thousands(sum[at]!)}`).join(", ")}
+        </At>
+        <Frame
+          model={model}
+          span={span}
+          label="Seven-day cumulative price in each region"
+          deps={[sums, region]}
+          tracks={[
+            {
+              title: "Sum of the last seven days, $/MWh",
+              height: 170,
+              scale: linear(Math.min(0, ...cut.map((c) => c.low)), top * 1.05),
+              tick: thousands,
+              draw: (x, y) =>
+                [...sums]
+                  .sort((a) => (a.r === region ? 1 : -1))
+                  .map(({ r, sum }) => <path key={r} d={path(sum, span.from, span.to, x, y)} fill="none" stroke={r === region ? "var(--dear)" : "var(--quiet)"} strokeWidth={r === region ? 2.25 : 1.25} />),
+            },
+          ]}
+        />
+      </div>
+      <div>
+        <table className="mini">
           <thead>
             <tr>
               <th>Region</th>
-              <th>Start</th>
-              <th>Minutes</th>
-              <th>Average</th>
-              <th>Peak</th>
+              <th>Highest</th>
+              <th>Of threshold</th>
             </tr>
           </thead>
           <tbody>
-            {list.slice(0, all ? undefined : 10).map((s) => (
-              <tr key={s.region + s.start} className={s.region === region ? "on" : ""}>
-                <th scope="row">{code(s.region)}</th>
-                <td>
-                  <button type="button" onClick={() => onPick(Math.floor((nem(s.start) - model.start) / (PER_DAY * 5 * MINUTE)))}>
-                    {fullDay(nem(s.start))}, {clock(nem(s.start))}
-                  </button>
-                </td>
-                <td>{s.minutes}</td>
-                <td>{dollars(s.average)}</td>
-                <td>
-                  <b>{dollars(s.peak)}</b>
-                </td>
+            {cut.map((c) => (
+              <tr key={c.r}>
+                <td className={c.r === region ? "on" : ""}>{REGION_NAMES[c.r]}</td>
+                <td>{thousands(c.high)}</td>
+                <td>{percent(c.high / threshold, 1)}</td>
               </tr>
             ))}
           </tbody>
         </table>
+        <p className="foot">
+          Above {dollars(threshold)}, AEMO caps prices in that region. That is seven days averaging {dollars(threshold / (7 * PER_DAY))}/MWh.
+        </p>
       </div>
-      {list.length > 10 && (
-        <button type="button" className="more" onClick={() => setAll(!all)}>
-          {all ? "Show the highest 10" : `Show all ${list.length}`}
-        </button>
-      )}
-    </>
+    </div>
   );
 }

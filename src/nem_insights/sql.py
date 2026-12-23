@@ -8,7 +8,10 @@ from pathlib import Path
 import duckdb
 import pyarrow as pa
 
-SILVER_TABLES = ("dispatch_price", "dispatch_region", "unit_scada", "rooftop_pv", "generator")
+SILVER_TABLES = (
+    "dispatch_price", "dispatch_region", "dispatch_interconnector", "dispatch_constraint",
+    "unit_scada", "rooftop_pv", "generator",
+)  # fmt: skip
 
 
 def connect() -> duckdb.DuckDBPyConnection:

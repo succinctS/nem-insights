@@ -1,55 +1,238 @@
 import { scaleLinear } from "d3-scale";
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
-import { total, trade, type Battery, type Trading } from "./battery";
+import { HISTORY, total, trade, tradeOnForecast, type Battery, type Trading } from "./battery";
 import { useCursor } from "./cursor";
-import { MINUTE, REGIONS, REGION_NAMES, clock, code, dayMonth, dollars, fullDay, whole, type Region } from "./data";
-import { PER_DAY, extent, type Model, type Span } from "./model";
-import { YAxis, fillTo, path, priceScale, priceTick, timeTicks, useWidth } from "./plot";
+import { MINUTE, REGIONS, REGION_NAMES, clock, code, dayMonth, dollars, fullDay, percent, station, whole, type Daily as DailyData, type Region } from "./data";
+import { At, Frame, linear } from "./frame";
+import { BATTERY, HALF, PER_DAY, extent, mean, topBottom, type Model, type Span } from "./model";
+import { Choice, YAxis, fillTo, path, priceScale, priceTick, timeTicks, useWidth } from "./plot";
 
 const DEFAULTS: Battery = { power: 100, hours: 2, efficiency: 0.85, wear: 20 };
 const LEFT = 48;
 const RIGHT = 10;
 
+type Plan = "ceiling" | "forecast";
+
 export function BatteryPanel({ model, region, span, log }: { model: Model; region: Region; span: Span; log: boolean }) {
   const [battery, setBattery] = useState(DEFAULTS);
+  const [plan, setPlan] = useState<Plan>("ceiling");
   const set = (change: Partial<Battery>) => setBattery((b) => ({ ...b, ...change }));
   const settled = useDeferredValue(battery);
   const { price } = model.regions[region];
-  const trading = useMemo(() => trade(price, settled), [price, settled]);
-  const here = total(trading, settled, span.from, span.to);
-  const days = (span.to - span.from) / PER_DAY;
+  const plans = useMemo(() => ({ ceiling: trade(price, settled), forecast: tradeOnForecast(price, settled) }), [price, settled]);
+  // The forecast needs a few days of history, so both are measured from where it can start.
+  const from = Math.min(span.to, Math.max(span.from, HISTORY.least * PER_DAY));
+  const days = (span.to - from) / PER_DAY;
+  const daily = (p: Plan) => total(plans[p], settled, from, span.to).margin / settled.power / days;
+  const here = total(plans[plan], settled, from, span.to);
+  const spreads = useMemo(() => {
+    const out = [];
+    for (let d = Math.ceil(span.from / PER_DAY); (d + 1) * PER_DAY <= span.to; d++) out.push(topBottom(price.subarray(d * PER_DAY, (d + 1) * PER_DAY), 2));
+    return mean(out);
+  }, [price, span]);
+  const ready = days > 0;
   return (
-    <div className="battery">
-      <form onSubmit={(e) => e.preventDefault()}>
-        <Slider id="power" label="Power" value={battery.power} min={5} max={500} step={5} show={(v) => `${whole(v)} MW`} onChange={(power) => set({ power })} />
-        <Slider id="hours" label="Storage at full power" value={battery.hours} min={1} max={8} step={1} show={(v) => `${v} h`} onChange={(hours) => set({ hours })} />
-        <Slider id="efficiency" label="Round-trip efficiency" value={Math.round(battery.efficiency * 100)} min={60} max={95} step={1} show={(v) => `${v}%`} onChange={(v) => set({ efficiency: v / 100 })} />
-        <Slider id="wear" label="Wear cost per MWh sold" value={battery.wear} min={0} max={100} step={5} show={dollars} onChange={(wear) => set({ wear })} />
-        <dl>
-          <Item label="Earnings after wear" value={dollars(here.margin)} />
-          <Item label="Per MW per day" value={dollars(here.margin / settled.power / days)} />
-          <Item label="Average buy price" value={dollars(here.buyPrice, 2)} />
-          <Item label="Average sell price" value={dollars(here.sellPrice, 2)} />
-          <Item label="Energy sold" value={`${whole(here.sold)} MWh`} />
-          <Item label="Full cycles per day" value={(here.cycles / days).toFixed(2)} />
-        </dl>
-      </form>
-      <div>
-        <Trades model={model} region={region} span={span} trading={trading} battery={settled} log={log} />
-        <div className="pair">
-          <Daily model={model} span={span} trading={trading} battery={settled} />
-          <Compare model={model} battery={settled} region={region} />
+    <>
+      <dl className="figures">
+        <Item label="Best possible" value={ready ? dollars(daily("ceiling")) : "–"} note="$/MW per day, seeing every price ahead" />
+        <Item label="With a simple forecast" value={ready ? dollars(daily("forecast")) : "–"} note="$/MW per day, seeing only the past" />
+        <Item label="Share of the best captured" value={ready ? percent(daily("forecast") / daily("ceiling")) : "–"} note="Forecast result over best possible" />
+        <Item label="Daily two-hour spread" value={dollars(spreads)} note="Dearest 2 hours less cheapest 2, $/MWh" />
+      </dl>
+      <div className="battery">
+        <form onSubmit={(e) => e.preventDefault()}>
+          <Slider id="power" label="Power" value={battery.power} min={5} max={500} step={5} show={(v) => `${whole(v)} MW`} onChange={(power) => set({ power })} />
+          <Slider id="hours" label="Storage at full power" value={battery.hours} min={1} max={8} step={1} show={(v) => `${v} h`} onChange={(hours) => set({ hours })} />
+          <Slider id="efficiency" label="Round-trip efficiency" value={Math.round(battery.efficiency * 100)} min={60} max={95} step={1} show={(v) => `${v}%`} onChange={(v) => set({ efficiency: v / 100 })} />
+          <Slider id="wear" label="Wear cost per MWh sold" value={battery.wear} min={0} max={100} step={5} show={dollars} onChange={(wear) => set({ wear })} />
+          <Choice
+            label="Trading shown"
+            value={plan}
+            onChange={setPlan}
+            options={[
+              ["ceiling", "Best possible"],
+              ["forecast", "Simple forecast"],
+            ]}
+          />
+          <dl>
+            <Item label="Earnings after wear" value={ready ? dollars(here.margin) : "–"} />
+            <Item label="Average buy price" value={dollars(here.buyPrice, 2)} />
+            <Item label="Average sell price" value={dollars(here.sellPrice, 2)} />
+            <Item label="Energy sold" value={`${whole(here.sold)} MWh`} />
+            <Item label="Full cycles per day" value={ready ? (here.cycles / days).toFixed(2) : "–"} />
+          </dl>
+        </form>
+        <div>
+          <Trades model={model} region={region} span={span} trading={plans[plan]} battery={settled} log={log} />
+          <div className="pair">
+            <Daily model={model} span={span} plans={plans} battery={settled} />
+            <Compare model={model} battery={settled} region={region} />
+          </div>
         </div>
       </div>
-    </div>
+      {!ready && <p className="foot">The forecast needs {HISTORY.least} days of history. Choose a later period to compare the two.</p>}
+    </>
   );
 }
 
-function Item({ label, value }: { label: string; value: string }) {
+/** Large batteries in the region: what each made from buying and selling energy. */
+export function Fleet({ model, region, span, daily, onSelect }: { model: Model; region: Region; span: Span; daily: DailyData; onSelect: (region: Region) => void }) {
+  const [all, setAll] = useState(false);
+  const { rows, days } = useMemo(() => {
+    const dates: string[] = [];
+    for (let d = Math.floor(span.from / PER_DAY); d < Math.ceil(span.to / PER_DAY); d++) dates.push(new Date(model.start + d * PER_DAY * 5 * MINUTE).toISOString().slice(0, 10));
+    const rows = daily.batteries
+      .filter((b) => b.region === region)
+      .map((b) => {
+        const power = Math.max(...Object.values(b.days).map((v) => v[4]));
+        const sum = dates.reduce((t, d) => (b.days[d] ?? []).map((v, n) => (t[n] ?? 0) + v), [0, 0, 0, 0, 0] as number[]);
+        const seen = dates.filter((d) => b.days[d]).length;
+        const [sold = 0, bought = 0, sales = 0, purchases = 0] = sum;
+        return { name: station(b.name), power, sold, buy: purchases / bought, sell: sales / sold, rate: (sales - purchases) / power / seen, seen };
+      })
+      .filter((b) => b.power >= 10 && b.seen && b.sold >= 1)
+      .sort((a, b) => b.rate - a.rate);
+    return { rows, days: dates.length };
+  }, [daily, region, span, model]);
+  const { price } = model.regions[region];
+  const marks = useMemo(() => {
+    const from = Math.min(span.to, Math.max(span.from, HISTORY.least * PER_DAY));
+    const rate = (t: Trading) => {
+      const r = total(t, REFERENCE, from, span.to);
+      return (r.sellPrice * r.sold - r.buyPrice * r.bought) / ((span.to - from) / PER_DAY);
+    };
+    return { best: rate(trade(price, REFERENCE)), forecast: rate(tradeOnForecast(price, REFERENCE)) };
+  }, [price, span]);
+  if (!rows.length)
+    return (
+      <p className="empty">
+        No large batteries reported output in {REGION_NAMES[region]}.{" "}
+        <button type="button" className="link" onClick={() => onSelect("VIC1")}>
+          Show Victoria
+        </button>
+      </p>
+    );
+  const top = Math.max(marks.best || 0, ...rows.map((r) => r.rate), 1);
+  const power = rows.reduce((t, r) => t + r.power, 0);
+  const average = rows.reduce((t, r) => t + r.rate * r.power, 0) / power;
+  const at = (v: number) => `${Math.max(0, (100 * v) / top)}%`;
+  return (
+    <>
+      <p className="lead">
+        {rows.length} batteries made {dollars(average)} per MW a day on average from energy trading
+        {marks.best > 0 && `, ${percent(average / marks.best)} of the best possible for a two-hour battery. The simple forecast would have made ${percent(marks.forecast / marks.best)}`}.
+      </p>
+      <div className="scroll">
+        <table className="fleet">
+          <thead>
+            <tr>
+              <th>Battery</th>
+              <th title="Highest output or charging rate seen in the loaded days">Power seen</th>
+              <th className="bar">Energy margin, $/MW per day</th>
+              <th>Buys at</th>
+              <th>Sells at</th>
+              <th title="Energy sold each day, as hours at full power">Hours sold a day</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.slice(0, all ? undefined : 12).map((r) => (
+              <tr key={r.name + r.power}>
+                <th scope="row">{r.name}</th>
+                <td>{whole(r.power)} MW</td>
+                <td className="bar">
+                  <div>
+                    <span>
+                      <b style={{ left: 0, width: at(r.rate), background: "var(--fuel-battery)" }} />
+                      {marks.forecast > 0 && <u style={{ left: at(marks.forecast) }} />}
+                      {marks.best > 0 && <u className="best" style={{ left: at(marks.best) }} />}
+                    </span>
+                    <em>{dollars(r.rate)}</em>
+                  </div>
+                </td>
+                <td>{dollars(r.buy)}</td>
+                <td>{dollars(r.sell)}</td>
+                <td>{(r.sold / r.power / days).toFixed(1)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {rows.length > 12 && (
+        <button type="button" className="more" onClick={() => setAll(!all)}>
+          {all ? "Show the top 12" : `Show all ${rows.length}`}
+        </button>
+      )}
+      <p className="foot">
+        The dashed line is the best possible for a two-hour battery and the solid line is the same battery on the simple forecast, both before wear. Margins are estimated from five-minute output and the regional price. They leave out frequency services, contracts, loss factors and fees, so they are not a battery's full income. A battery being tested or repaired will look low.
+      </p>
+    </>
+  );
+}
+const REFERENCE: Battery = { power: 1, hours: 2, efficiency: 0.85, wear: 20 };
+
+/** Energy held across the region's large batteries. */
+export function Stored({ model, region, span }: { model: Model; region: Region; span: Span }) {
+  const s = model.regions[region];
+  const [a, b] = [span.from / HALF, span.to / HALF];
+  const net = useMemo(() => s.fuel[BATTERY]!.map((v, n) => v + s.charging[n]!), [s]);
+  const held = extent(s.stored.subarray(a, b))[1];
+  if (held === -Infinity) return <p className="empty">AEMO publishes no stored energy for {REGION_NAMES[region]}.</p>;
+  const [low, high] = extent(net.subarray(a, b));
+  const xh = (x: (i: number) => number) => (h: number) => x(h * HALF);
+  return (
+    <>
+      <At model={model} span={span} rest="Every large battery in the region together">
+        {(at) => {
+          const n = Math.floor(at / HALF);
+          return (
+            <>
+              <b>{whole(s.stored[n]!)} MWh</b> stored, {net[n]! >= 0 ? "discharging" : "charging"} at <b>{whole(Math.abs(net[n]!))} MW</b>
+            </>
+          );
+        }}
+      </At>
+      <Frame
+        model={model}
+        span={span}
+        label="Energy stored and battery output"
+        deps={[s]}
+        tracks={[
+          {
+            title: "Energy stored, MWh",
+            height: 140,
+            scale: linear(0, held),
+            tick: whole,
+            draw: (x, y) => {
+              const d = path(s.stored, a, b, xh(x), y);
+              return (
+                <>
+                  <path d={fillTo(d, y(0))} fill="var(--fuel-battery)" opacity={0.22} />
+                  <path d={d} className="series" stroke="var(--fuel-battery)" />
+                </>
+              );
+            },
+          },
+          {
+            title: "Discharging above zero, charging below, MW",
+            height: 120,
+            scale: linear(Math.min(0, low), Math.max(0, high)),
+            tick: whole,
+            draw: (x, y) => <path d={fillTo(path(net, a, b, xh(x), y), y(0))} fill="var(--fuel-battery)" />,
+          },
+        ]}
+      />
+    </>
+  );
+}
+
+function Item({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
     <div>
       <dt>{label}</dt>
-      <dd>{value}</dd>
+      <dd>
+        {value}
+        {note && <small>{note}</small>}
+      </dd>
     </div>
   );
 }
@@ -133,13 +316,16 @@ function Trades({ model, region, span, trading, battery, log }: { model: Model; 
   );
 }
 
-function Daily({ model, span, trading, battery }: { model: Model; span: Span; trading: Trading; battery: Battery }) {
+function Daily({ model, span, plans, battery }: { model: Model; span: Span; plans: Record<Plan, Trading>; battery: Battery }) {
   const [ref, width] = useWidth();
   const [over, setOver] = useState<number | null>(null);
   const days = model.length / PER_DAY;
-  const values = useMemo(() => Array.from({ length: days }, (_, d) => total(trading, battery, d * PER_DAY, (d + 1) * PER_DAY).margin / battery.power), [trading, battery, days]);
+  const [values, forecast] = useMemo(
+    () => ([plans.ceiling, plans.forecast] as const).map((t) => Array.from({ length: days }, (_, d) => total(t, battery, d * PER_DAY, (d + 1) * PER_DAY).margin / battery.power)) as [number[], number[]],
+    [plans, battery, days],
+  );
   const height = 210;
-  const y = scaleLinear().domain([Math.min(0, ...values), Math.max(...values, 1)]).range([height - 22, 10]);
+  const y = scaleLinear().domain([Math.min(0, ...values, ...forecast), Math.max(...values, ...forecast, 1)]).range([height - 22, 10]);
   const x = (d: number) => LEFT + (d / days) * (width - LEFT - 4);
   const when = (d: number) => model.start + d * PER_DAY * 5 * MINUTE;
   const move = (e: React.PointerEvent) => {
@@ -150,17 +336,23 @@ function Daily({ model, span, trading, battery }: { model: Model; span: Span; tr
     <figure ref={ref}>
       <figcaption>
         <b>Earnings each day, $/MW</b>
-        <span>{over === null ? "Days in view are darker" : `${fullDay(when(over))}: ${dollars(values[over]!)}`}</span>
+        <span>{over === null ? "Pale: best possible. Solid: simple forecast" : `${fullDay(when(over))}: ${dollars(forecast[over]!)} of ${dollars(values[over]!)}`}</span>
       </figcaption>
       {width > 0 && (
         <svg width={width} height={height} role="img" aria-label="Battery earnings for each day" onPointerMove={move} onPointerDown={move} onPointerLeave={(e) => e.pointerType === "mouse" && setOver(null)}>
           <YAxis y={y} ticks={y.ticks(4)} left={LEFT} right={width - 4} tick={dollars} />
           {values.map((v, d) => {
             const shown = d * PER_DAY < span.to && (d + 1) * PER_DAY > span.from;
-            return <rect key={d} x={x(d) + 1} width={Math.max(1, x(d + 1) - x(d) - 2)} y={y(Math.max(0, v))} height={Math.max(0.5, Math.abs(y(v) - y(0)))} fill="var(--fuel-battery)" opacity={over === d || shown ? 1 : 0.4} />;
+            const box = (value: number) => ({ x: x(d) + 1, width: Math.max(1, x(d + 1) - x(d) - 2), y: y(Math.max(0, value)), height: Math.max(0.5, Math.abs(y(value) - y(0))) });
+            return (
+              <g key={d} fill="var(--fuel-battery)" opacity={over === null ? (shown ? 1 : 0.45) : over === d ? 1 : 0.45}>
+                <rect {...box(v)} opacity={0.35} />
+                <rect {...box(forecast[d]!)} />
+              </g>
+            );
           })}
           {values.map((_, d) => d % (width < 420 ? 9 : 7) === 0 && (
-            <text key={d} className="tick" x={x(d + 0.5)} y={height - 5} textAnchor={d === 0 ? "start" : "middle"}>
+            <text key={d} className="tick" x={d > days - 3 ? width - 4 : x(d + 0.5)} y={height - 5} textAnchor={d === 0 ? "start" : d > days - 3 ? "end" : "middle"}>
               {dayMonth(when(d))}
             </text>
           ))}
