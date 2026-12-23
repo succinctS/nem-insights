@@ -7,20 +7,25 @@ a public dashboard.
 > **Status:** the pipeline and the dashboards run locally on real AEMO data. The Azure deployment is
 > designed but not built.
 
-![Heat map of electricity prices in each region from 16 to 22 December 2026](docs/images/week-in-prices.png)
+![Price, demand, output by fuel and interconnector flow on one time axis](docs/images/market.png)
 
-![Electricity output by fuel across the NEM, with batteries charging below zero](docs/images/fuel-mix.png)
+![Price calendar, duration curve, shape of the day and price against residual demand](docs/images/analysis.png)
 
-![Battery calculator showing when a battery would buy and sell](docs/images/battery.png)
+![Battery arbitrage with trades, stored energy, daily earnings and a comparison of regions](docs/images/battery.png)
 
 _Source: AEMO, NEMWeb Dispatch, Rooftop PV and CDEII reports._
 
 ## What it shows
 
-- **Price and demand** for each region, every five minutes.
-- **Fuel mix**, including AEMO's estimate of rooftop solar.
+- **Market:** price, demand, output by fuel and interconnector flow for each region, on one timeline that
+  zooms from four weeks to half a day.
+- **Analysis:** a price calendar, duration curve, typical day, price against residual demand, capture
+  price by fuel, and price separation between regions.
 - **Price spikes** at $300/MWh or more, with their length and peak.
-- **Battery calculator**: the most a battery of a chosen size could have earned at those prices.
+- **Battery arbitrage:** the most a battery of a chosen size could have earned, day by day and compared
+  across regions.
+
+Each measure is defined in [decision 0011](docs/adr/0011-market-measures.md).
 
 ## How it works
 
@@ -59,7 +64,7 @@ nem show --date 2026-12-21
 nem run --date 2026-12-01 --to 2026-12-07      # backfill a week
 nem run --current                              # yesterday and today so far
 
-nem export                                     # newest seven days, for the site
+nem export                                     # newest 28 days, for the site
 cd site && npm ci && npm run dev               # then open the address it prints
 ```
 
@@ -72,8 +77,8 @@ mark the end of each interval.
 
 ## How the numbers were checked
 
-- For 16 to 22 December 2026, all 10,080 regional prices equal those in AEMO's separate daily
-  `Public_Prices` report.
+- For 26 November to 23 December 2026, 39,120 of the 40,320 regional prices were compared with AEMO's
+  separate daily `Public_Prices` report, and all are equal. The report for the last 20 hours was not out yet.
 - On 21 December, metered supply was within 1.5% of demand across the NEM at the median interval.
 - The battery calculator matches a search of every possible sequence on short price series.
 - Automated tests cover repeat loads, retries, damaged files, late data, AEMO interventions and spikes

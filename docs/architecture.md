@@ -106,7 +106,7 @@ flowchart LR
 4. **Check.** If an error-level check fails, the run stops and the last good gold stays in place.
 5. **Publish.** The day's gold tables are rebuilt, and spike events are rebuilt across all days.
 6. **Record.** A JSON file under `runs/` holds the check results and the lineage of each output.
-7. **Export.** `nem export` writes the newest seven days as JSON for the site.
+7. **Export.** `nem export` writes the newest 28 days as JSON for the site.
 
 ## Gold tables
 

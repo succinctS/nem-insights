@@ -25,24 +25,27 @@ def _slot(day: date, end: datetime, minutes: int) -> int:
 
 
 def _day(gold: Path, day: date) -> dict:
-    """Price and demand every five minutes, and half-hourly average output by fuel.
+    """Price, demand and net flow every five minutes, and half-hourly average output by fuel.
 
     Arrays start at the interval ending 00:05 (or 00:30). A null means no data.
     """
     price: dict[str, list] = {r: [None] * INTERVALS_PER_DAY for r in REGIONS}
     demand: dict[str, list] = {r: [None] * INTERVALS_PER_DAY for r in REGIONS}
+    flow: dict[str, list] = {r: [None] * INTERVALS_PER_DAY for r in REGIONS}
     fuel: dict[str, dict[str, list]] = {r: {} for r in REGIONS}
     charging: dict[str, list] = {r: [None] * 48 for r in REGIONS}
     partition = f"market_date={day}"
     with connect() as connection:
         rows = connection.execute(
-            "select interval_end, region_id, rrp, total_demand_mw from read_parquet(?)",
+            """select interval_end, region_id, rrp, total_demand_mw, net_interchange_mw
+               from read_parquet(?)""",
             [str(gold / "region_interval" / partition / "data.parquet")],
         ).fetchall()
-        for end, region, rrp, megawatts in rows:
+        for end, region, rrp, megawatts, exported in rows:
             slot = _slot(day, end, 5)
             price[region][slot] = round(rrp, 2)
             demand[region][slot] = round(megawatts)
+            flow[region][slot] = None if exported is None else round(exported)
         rows = connection.execute(
             """select time_bucket(interval 30 minute, interval_end - interval 5 minute)
                       + interval 30 minute as half_hour, region_id, fuel_group,
@@ -56,7 +59,7 @@ def _day(gold: Path, day: date) -> dict:
             if group == "Battery":
                 charging[region][slot] = round(consumed, 1)
     return {
-        "date": day.isoformat(), "price": price, "demand": demand,
+        "date": day.isoformat(), "price": price, "demand": demand, "flow": flow,
         "fuel": {region: dict(sorted(groups.items())) for region, groups in fuel.items()},
         "charging": charging,
     }  # fmt: skip
@@ -74,7 +77,7 @@ def _latest_run(root: Path, day: date) -> dict:
     }
 
 
-def export(root: Path, out: Path, days: int = 7) -> list[date]:
+def export(root: Path, out: Path, days: int = 28) -> list[date]:
     """Write the newest unbroken run of days for the site.
 
     The index is written last, so it never points at a file that is not there yet.

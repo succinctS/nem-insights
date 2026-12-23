@@ -5,8 +5,8 @@ Status: Proposed, 2026-12-23. Built, and run by hand until deployment.
 ## Decision
 
 `nem export` writes compact JSON files for the site, taken from gold: one per day, about 27 KB each,
-and an index written last. The newest seven days are published. The
-React site reads them directly. The battery arbitrage calculator runs in the browser on the same
+and an index written last. The newest 28 days are published, so
+typical and unusual days can be compared. The React site reads them directly. The battery arbitrage calculator runs in the browser on the same
 files.
 
 ## Alternatives

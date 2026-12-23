@@ -32,7 +32,7 @@ def _parser() -> argparse.ArgumentParser:
     show.add_argument("--date", type=date.fromisoformat, required=True)
     site = commands.add_parser("export", help="write the newest days as JSON for the site")
     site.add_argument("--out", type=Path, default=Path("site/public/data"))
-    site.add_argument("--days", type=int, default=7)
+    site.add_argument("--days", type=int, default=28)
     return parser
 
 

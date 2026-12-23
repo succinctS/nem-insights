@@ -201,6 +201,7 @@ def test_export_writes_what_the_site_reads(tmp_path, nemweb, client):
     day = json.loads((tmp_path / "site" / "days" / "2026-12-21.json").read_text())
     assert (day["price"]["SA1"][0], day["price"]["SA1"][1]) == (900, 50)
     assert None not in day["demand"]["TAS1"]
+    assert day["flow"]["TAS1"] == [0] * 288
     assert day["fuel"]["NSW1"]["Black coal"] == [4000] * 48
     assert day["fuel"]["NSW1"]["Rooftop solar"][24] == 120  # the half hour ending 12:30
     assert day["charging"]["SA1"] == [-200] * 48

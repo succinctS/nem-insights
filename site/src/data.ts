@@ -7,6 +7,7 @@ export const REGION_NAMES: Record<Region, string> = {
   TAS1: "Tasmania",
   VIC1: "Victoria",
 };
+export const code = (region: Region) => region.slice(0, -1);
 
 /** Stacking order, bottom to top. Neighbours were checked for colour-blind separation. */
 export const FUELS = [
@@ -25,6 +26,7 @@ export interface Day {
   date: string;
   price: Record<Region, Values>;
   demand: Record<Region, Values>;
+  flow: Record<Region, Values>;
   fuel: Record<Region, Record<string, Values>>;
   charging: Record<Region, Values>;
 }
@@ -53,10 +55,6 @@ export interface Index {
   spikes: Spike[];
   runs: Run[];
 }
-export interface Market {
-  index: Index;
-  days: Day[];
-}
 
 async function json<T>(path: string): Promise<T> {
   const response = await fetch(path);
@@ -64,7 +62,7 @@ async function json<T>(path: string): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-export async function load(): Promise<Market> {
+export async function load(): Promise<{ index: Index; days: Day[] }> {
   const index = await json<Index>("./data/index.json");
   return { index, days: await Promise.all(index.days.map((d) => json<Day>(`./data/days/${d}.json`))) };
 }
@@ -79,41 +77,13 @@ const format = (options: Intl.DateTimeFormatOptions) => {
 };
 export const clock = format({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 export const weekday = format({ weekday: "short", day: "numeric" });
-export const longDay = format({ weekday: "long", day: "numeric", month: "long" });
-export const shortDay = format({ day: "numeric", month: "short" });
+export const dayMonth = format({ day: "numeric", month: "short" });
+export const fullDay = format({ weekday: "short", day: "numeric", month: "short" });
 
-export const money = (value: number) =>
-  `${value < 0 ? "−" : ""}$${Math.abs(value).toLocaleString("en-AU", { maximumFractionDigits: 0 })}`;
 export const whole = (value: number) =>
-  value.toLocaleString("en-AU", { maximumFractionDigits: 0 }).replace("-", "−");
-
-export interface Point {
-  /** End of the interval. */
-  time: number;
-  value: number | null;
-}
-
-/** Join one five-minute or half-hourly array per day into a single series. */
-export function series(days: Day[], pick: (day: Day) => Values | undefined, minutes: number): Point[] {
-  const slots = (24 * 60) / minutes;
-  return days.flatMap((day) => {
-    const values = pick(day);
-    const midnight = nem(day.date);
-    return Array.from({ length: slots }, (_, n) => ({
-      time: midnight + (n + 1) * minutes * MINUTE,
-      value: values?.[n] ?? null,
-    }));
-  });
-}
-
-export function mean(values: (number | null)[]): number | null {
-  const known = values.filter((v): v is number => v !== null);
-  return known.length ? known.reduce((a, b) => a + b, 0) / known.length : null;
-}
-
-export function halfHourly(points: Point[]): Point[] {
-  return Array.from({ length: points.length / 6 }, (_, n) => {
-    const group = points.slice(n * 6, n * 6 + 6);
-    return { time: group[5]!.time, value: mean(group.map((p) => p.value)) };
-  });
-}
+  Number.isNaN(value) ? "–" : value.toLocaleString("en-AU", { maximumFractionDigits: 0 }).replace(/^-(?=0$)/, "").replace("-", "−");
+export const dollars = (value: number, digits = 0) =>
+  Number.isNaN(value)
+    ? "–"
+    : `${value < 0 && Math.abs(value) >= 0.5 * 10 ** -digits ? "−" : ""}$${Math.abs(value).toLocaleString("en-AU", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+export const percent = (value: number, digits = 0) => (Number.isNaN(value) ? "–" : `${(100 * value).toFixed(digits)}%`);
