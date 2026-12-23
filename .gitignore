@@ -1,0 +1,12 @@
+/data/
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+dist/
+.env*
+
+/site/node_modules/
+/site/dist/
+/site/public/data/
