@@ -16,6 +16,7 @@ the numbers would mislead. A failed **warning** is recorded and the load continu
 | Demand is plausible | Error |
 | Every demand row has a settlement price | Error |
 | At most 2% of output has no fuel mapping | Warning |
+| Rooftop solar estimates present for the day | Warning |
 | Every AEMO energy source has a fuel group | Warning |
 | Metered supply within 10% of demand across the NEM | Warning |
 
@@ -28,7 +29,7 @@ therefore be traced to a file AEMO published.
 
 ## Alternatives
 
-- **Great Expectations or Soda.** Good for many datasets and teams. Nine checks in plain SQL are
+- **Great Expectations or Soda.** Good for many datasets and teams. Ten kinds of check in plain SQL are
   shorter than their configuration.
 - **OpenLineage with a catalogue such as Purview.** The run record holds the same facts, and could be
   sent to one later.

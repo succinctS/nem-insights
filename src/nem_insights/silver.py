@@ -14,7 +14,7 @@ import pyarrow as pa
 
 from . import mms
 from .bronze import BronzeFile, BronzeStore, read_reports
-from .config import DISPATCH_IS, DISPATCH_SCADA, FUEL_GROUPS, market_date
+from .config import DISPATCH_IS, DISPATCH_SCADA, FUEL_GROUPS, REGIONS, market_date
 from .files import write_parquet
 
 log = logging.getLogger(__name__)
@@ -31,6 +31,9 @@ REGION = pa.schema(
 )  # fmt: skip
 SCADA = pa.schema(
     [("interval_end", _TS), ("duid", _S), ("scada_mw", _F), ("source_file", _S)]
+)  # fmt: skip
+ROOFTOP = pa.schema(
+    [("half_hour_end", _TS), ("region_id", _S), ("rooftop_mw", _F), ("source_file", _S)]
 )  # fmt: skip
 GENERATOR = pa.schema(
     [("duid", _S), ("station_name", _S), ("region_id", _S), ("energy_source", _S),
@@ -94,6 +97,20 @@ def _scada(files: list[BronzeFile], day: date) -> pa.Table:
     return _table(rows, SCADA)
 
 
+def _rooftop(files: list[BronzeFile], day: date) -> pa.Table:
+    rows: dict[tuple, dict] = {}
+    for name, text in read_reports(files):
+        for row in mms.parse(text, name).get("ROOFTOP.ACTUAL", []):
+            end = _timestamp(row["INTERVAL_DATETIME"])
+            # The feed also has sub-regions such as QLDC. They would count the same panels twice.
+            if market_date(end) == day and row["REGIONID"] in REGIONS:
+                rows[(end, row["REGIONID"])] = {
+                    "half_hour_end": end, "region_id": row["REGIONID"],
+                    "rooftop_mw": _number(row["POWER"]), "source_file": name,
+                }  # fmt: skip
+    return _table(rows, ROOFTOP)
+
+
 def _generators(file: BronzeFile) -> pa.Table:
     """One row per DUID. AEMO lists a row per physical generating set."""
     rows: dict[tuple, dict] = {}
@@ -112,7 +129,11 @@ def _generators(file: BronzeFile) -> pa.Table:
 
 
 def build(
-    root: Path, bronze: BronzeStore, generators: BronzeFile, day: date
+    root: Path,
+    bronze: BronzeStore,
+    generators: BronzeFile,
+    rooftop: list[BronzeFile],
+    day: date,
 ) -> tuple[dict[str, Path], dict[str, list[BronzeFile]]]:
     """Rebuild every silver table for a day. Returns the outputs and their bronze inputs."""
     dispatch_files = bronze.files_for(DISPATCH_IS, day)
@@ -122,6 +143,7 @@ def build(
         "dispatch_price": (prices, dispatch_files),
         "dispatch_region": (regions, dispatch_files),
         "unit_scada": (_scada(scada_files, day), scada_files),
+        "rooftop_pv": (_rooftop(rooftop, day), rooftop),
         "generator": (_generators(generators), [generators]),
     }
     outputs = {}

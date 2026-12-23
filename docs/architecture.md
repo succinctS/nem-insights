@@ -4,8 +4,8 @@ nem-insights turns the files AEMO publishes every five minutes into a public das
 National Electricity Market. This page shows how the parts fit together. The reasons are in the
 [decision records](adr/README.md).
 
-**Built so far:** ingestion, the three data layers, quality checks and run records, all running on a
-local machine. **Designed but not built:** the website, the Azure infrastructure and the schedule.
+**Built so far:** ingestion, the three data layers, quality checks, run records and the website, all
+running on a local machine. **Designed but not built:** the Azure infrastructure and the schedule.
 
 ## System context
 
@@ -53,15 +53,15 @@ flowchart TB
     classDef external fill:#6b7280,stroke:#4b5563,color:#fff
     class visitor person
     class aemo external
-    class job,lake built
-    class site,export,monitor planned
+    class job,lake,site,export built
+    class monitor planned
 ```
 
 | Container | Azure service | Status |
 | --- | --- | --- |
 | Pipeline job | Container Apps job, every 15 minutes and once a day | Runs locally |
 | Data layers | Storage account, locally redundant | Local folder |
-| Site data and dashboard site | Static website on the same storage account | Not built |
+| Site data and dashboard site | Static website on the same storage account | Built, runs locally |
 | Monitoring | Application Insights and Log Analytics | Not built |
 
 ## How data flows
@@ -71,12 +71,14 @@ flowchart LR
     subgraph bronze["Bronze: as published"]
         dis["dispatch_is<br/>price and region summary"]
         scada["dispatch_scada<br/>output by unit"]
+        roof["rooftop_pv<br/>half-hourly estimate"]
         gens["generators<br/>unit to fuel"]
     end
     subgraph silver["Silver: typed, no duplicates"]
         price["dispatch_price"]
         region["dispatch_region"]
         unit["unit_scada"]
+        rooftop["rooftop_pv"]
         generator["generator"]
     end
     checks{"Quality<br/>checks"}
@@ -88,10 +90,11 @@ flowchart LR
     end
     dis --> price & region
     scada --> unit
+    roof --> rooftop
     gens --> generator
-    price & region & unit & generator --> checks
+    price & region & unit & rooftop & generator --> checks
     checks -->|"price, region"| ri
-    checks -->|"unit, generator"| fuel
+    checks -->|"unit, rooftop, generator"| fuel
     ri --> day & spike
 ```
 
@@ -103,6 +106,7 @@ flowchart LR
 4. **Check.** If an error-level check fails, the run stops and the last good gold stays in place.
 5. **Publish.** The day's gold tables are rebuilt, and spike events are rebuilt across all days.
 6. **Record.** A JSON file under `runs/` holds the check results and the lineage of each output.
+7. **Export.** `nem export` writes the newest seven days as JSON for the site.
 
 ## Gold tables
 
@@ -131,10 +135,10 @@ is mostly batteries charging.
 
 - Data is public, and the site is read-only with no login or visitor data.
 - The job will use a managed identity limited to the storage account. There are no secrets.
+- The site loads nothing from other hosts, including its font.
 - Only the static website container will be public. The data layers stay private.
 
 ## Not covered yet
 
-- The fuel mix leaves out rooftop solar. See [ADR 0003](adr/0003-source-feeds.md).
 - One writer is assumed, so the schedule must not start a run while one is active.
 - The storage code writes to a local folder. An Azure adapter is needed before deployment.

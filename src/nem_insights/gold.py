@@ -26,6 +26,7 @@ from physical join price using (interval_end, region_id)
 order by interval_end, region_id
 """
 
+# Rooftop solar is an estimate for each half hour, held flat across its six intervals.
 FUEL_MIX = """
 select interval_end, region_id, fuel_group,
        round(sum(greatest(scada_mw, 0)), 3) as generation_mw,
@@ -33,6 +34,11 @@ select interval_end, region_id, fuel_group,
 from unit_scada join generator using (duid)
 where scada_mw is not null
 group by all
+union all
+select interval_end, region_id, 'Rooftop solar', round(greatest(rooftop_mw, 0), 3), 0
+from (select distinct interval_end from unit_scada)
+join rooftop_pv on half_hour_end = time_bucket(interval 30 minute, interval_end - interval 5 minute)
+                                   + interval 30 minute
 order by all
 """
 

@@ -8,6 +8,7 @@ Status: Proposed, 2026-12-23
 | --- | --- | --- |
 | Price, demand, interchange | `DispatchIS_Reports` | One file has both price and region summary for an interval |
 | Output by unit | `Dispatch_SCADA` | Published every five minutes, on the same day |
+| Rooftop solar | `ROOFTOP_PV/ACTUAL`, measurement type | AEMO's own half-hourly estimate by region |
 | Unit to fuel and region | `CDEII/CO2EII_AVAILABLE_GENERATORS` | Machine-readable, weekly, and on the same site |
 
 Live loads read the `CURRENT` directories. Backfills read the daily zips in `ARCHIVE`.
@@ -22,9 +23,13 @@ Live loads read the `CURRENT` directories. Backfills read the daily zips in `ARC
 
 ## Consequences
 
-- Rooftop solar is not metered by unit, so it is **not in the fuel mix**. AEMO publishes a separate
-  half-hourly estimate in `ROOFTOP_PV`. It should be the next feed added, because rooftop solar is
-  a large share of daytime supply.
+- Rooftop solar is an estimate, not a meter reading. It is held flat across the six five-minute
+  intervals of its half hour, and the site labels it as an estimate. It was about 18% of the energy
+  generated from 16 to 22 December 2026, so leaving it out would mislead.
+- `ROOFTOP_PV` also has a satellite type. The measurement type is used alone, so the two are never
+  added together. Sub-regions in the feed, such as QLDC, are dropped for the same reason.
+- `ROOFTOP_PV` is archived weekly, up to about three weeks late, while its half-hourly files stay for
+  two weeks. The load takes whichever covers the whole day. Late estimates raise a warning only.
 - Units missing from the generator list cannot be given a fuel, so they are left out of the mix. A
   quality check reports their share. On 21 December 2026 it was 0.56% of metered megawatts, mostly
   pumps, whose load the feed reports as a positive number, and a few hydro units.

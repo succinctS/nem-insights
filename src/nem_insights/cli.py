@@ -1,4 +1,4 @@
-"""Command line: `nem run` loads data and `nem show` prints a loaded day."""
+"""Command line: `nem run` loads data, `nem show` prints a day, `nem export` feeds the site."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import pipeline
 from .config import DATA_DIR, nem_today
+from .export import export
 from .nemweb import NemWebClient, NotPublishedError, ThrottledError
 from .quality import QualityError
 from .sql import connect
@@ -29,6 +30,9 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--current", action="store_true", help="use the live 5-minute files")
     show = commands.add_parser("show", help="print the summary of a loaded day")
     show.add_argument("--date", type=date.fromisoformat, required=True)
+    site = commands.add_parser("export", help="write the newest days as JSON for the site")
+    site.add_argument("--out", type=Path, default=Path("site/public/data"))
+    site.add_argument("--days", type=int, default=7)
     return parser
 
 
@@ -76,7 +80,7 @@ def _show(args: argparse.Namespace) -> int:
                 spike_intervals, avg_demand_mw, max_demand_mw
                 from read_parquet('{gold}/region_day/{partition}/data.parquet')"""
         ).show(max_width=160)
-        print("NEM energy by fuel (GWh). Excludes rooftop solar.")
+        print("NEM energy by fuel (GWh). Rooftop solar is an AEMO estimate.")
         connection.sql(
             f"""select fuel_group, round(sum(generation_mw) / 12000, 2) as generated_gwh,
                 round(-sum(consumption_mw) / 12000, 2) + 0 as consumed_gwh,
@@ -97,6 +101,10 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     args = _parser().parse_args(argv)
+    if args.command == "export":
+        days = export(args.data_dir, args.out, args.days)
+        print(f"exported {days[0]} to {days[-1]} to {args.out}")
+        return 0
     return _run(args) if args.command == "run" else _show(args)
 
 

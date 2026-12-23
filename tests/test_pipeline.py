@@ -9,6 +9,7 @@ from fake_nemweb import DAY, dispatch_report, intervals
 from nem_insights import mms, pipeline
 from nem_insights.bronze import BronzeStore
 from nem_insights.config import market_date
+from nem_insights.export import export
 from nem_insights.gold import build
 from nem_insights.nemweb import NemWebClient, NotPublishedError, ThrottledError
 from nem_insights.quality import QualityError
@@ -25,6 +26,7 @@ def spikes(root):
 
 def test_loads_a_day_end_to_end(tmp_path, nemweb, client):
     nemweb.publish_archive()
+    nemweb.publish_rooftop_current(datetime(2026, 12, 21, 0, 0), 60)
     record = pipeline.run_day(tmp_path, client, DAY)
 
     assert record["status"] == "published"
@@ -33,7 +35,7 @@ def test_loads_a_day_end_to_end(tmp_path, nemweb, client):
     day = {row["region_id"]: row for row in gold(tmp_path, "region_day")}
     assert day["NSW1"]["intervals"] == 288
     assert day["NSW1"]["energy_mwh"] == 24_000
-    mix = {row["fuel_group"]: row for row in gold(tmp_path, "fuel_mix_interval")[:3]}
+    mix = {row["fuel_group"]: row for row in gold(tmp_path, "fuel_mix_interval")[:8]}
     assert mix["Black coal"]["generation_mw"] == 4000
     assert (mix["Battery"]["generation_mw"], mix["Battery"]["consumption_mw"]) == (0, -200)
 
@@ -45,7 +47,7 @@ def test_loading_twice_changes_nothing_and_downloads_nothing(tmp_path, nemweb, c
     second = pipeline.run_day(tmp_path, client, DAY)
 
     assert first["outputs"] == second["outputs"]
-    assert nemweb.requests == ["/REPORTS/CURRENT/CDEII/"]
+    assert not [path for path in nemweb.requests if not path.endswith("/")]
 
 
 def test_damaged_bronze_file_is_fetched_again(tmp_path, nemweb, client):
@@ -154,6 +156,54 @@ def test_throttled_live_load_keeps_what_it_has_and_resumes(tmp_path, nemweb, cli
     assert len(list((tmp_path / "bronze").rglob("*.zip"))) == 2
     pipeline.run_day(tmp_path, client, DAY, current=True)
     assert len(gold(tmp_path, "region_interval")) == 20
+
+
+def test_rooftop_solar_joins_the_fuel_mix_from_either_source(tmp_path, nemweb, client):
+    nemweb.publish_archive()
+    nemweb.publish_rooftop_current(datetime(2026, 12, 21, 0, 0), 60)
+    pipeline.run_day(tmp_path, client, DAY)
+    current = gold(tmp_path, "fuel_mix_interval")
+    rooftop = [r for r in current if (r["fuel_group"], r["region_id"]) == ("Rooftop solar", "NSW1")]
+    assert len(rooftop) == 288
+    # 12:05 to 12:30 all carry the estimate for the half hour that ends at 12:30.
+    at = {r["interval_end"].strftime("%H:%M"): r["generation_mw"] for r in rooftop}
+    assert (at["11:55"], at["12:00"], at["12:05"], at["12:30"], at["12:35"]) == (
+        120, 120, 120, 120, 130,
+    )  # fmt: skip
+
+    nemweb.publish_rooftop_week(datetime(2026, 12, 15))
+    nemweb.publish_rooftop_week(datetime(2026, 12, 22))
+    pipeline.run_day(tmp_path, client, DAY)
+    assert gold(tmp_path, "fuel_mix_interval") == current
+    assert len(list((tmp_path / "bronze" / "rooftop_pv" / "archive").glob("*.zip"))) == 2
+
+
+def test_missing_rooftop_solar_is_a_warning(tmp_path, nemweb, client):
+    nemweb.publish_archive()
+    record = pipeline.run_day(tmp_path, client, DAY)
+    assert record["status"] == "published"
+    assert [c["name"] for c in record["checks"] if not c["passed"]] == [
+        "rooftop_pv: half hours per region"
+    ]
+
+
+def test_export_writes_what_the_site_reads(tmp_path, nemweb, client):
+    end = intervals()[0]
+    nemweb.publish_archive(reports={end: dispatch_report(end, {"SA1": 900.0})})
+    nemweb.publish_rooftop_current(datetime(2026, 12, 21, 0, 0), 60)
+    pipeline.run_day(tmp_path, client, DAY)
+    export(tmp_path, tmp_path / "site")
+
+    index = json.loads((tmp_path / "site" / "index.json").read_text())
+    assert index["days"] == ["2026-12-21"]
+    assert [(s["region"], s["minutes"], s["peak"]) for s in index["spikes"]] == [("SA1", 5, 900)]
+    assert "AEMO" in index["attribution"]
+    day = json.loads((tmp_path / "site" / "days" / "2026-12-21.json").read_text())
+    assert (day["price"]["SA1"][0], day["price"]["SA1"][1]) == (900, 50)
+    assert None not in day["demand"]["TAS1"]
+    assert day["fuel"]["NSW1"]["Black coal"] == [4000] * 48
+    assert day["fuel"]["NSW1"]["Rooftop solar"][24] == 120  # the half hour ending 12:30
+    assert day["charging"]["SA1"] == [-200] * 48
 
 
 def test_midnight_belongs_to_the_day_before():

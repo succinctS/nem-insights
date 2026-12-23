@@ -6,3 +6,7 @@ __pycache__/
 .ruff_cache/
 dist/
 .env*
+
+/site/node_modules/
+/site/dist/
+/site/public/data/

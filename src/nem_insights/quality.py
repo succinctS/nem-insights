@@ -11,7 +11,7 @@ from datetime import date
 
 import duckdb
 
-from .config import INTERVALS_PER_DAY, MARKET_FLOOR_PRICE, REGIONS, price_cap
+from .config import HALF_HOURS_PER_DAY, INTERVALS_PER_DAY, MARKET_FLOOR_PRICE, REGIONS, price_cap
 
 MAX_UNMAPPED_SHARE = 0.02
 MAX_BALANCE_GAP = 0.10
@@ -65,6 +65,17 @@ def run(connection: duckdb.DuckDBPyConnection, day: date, complete: bool) -> lis
         add(f"{table}: intervals per region", fewest == expected > 0, fewest, expected, complete)
     scada_intervals = scalar("select count(distinct interval_end) from unit_scada")
     add("unit_scada: intervals", scada_intervals == expected, scada_intervals, expected, complete)
+
+    # Rooftop estimates arrive up to an hour late, and price data is still useful without them.
+    rooftop = scalar(
+        """select min(n) from (select count(rooftop_mw) as n from rooftop_pv
+           right join (select unnest(?::varchar[]) as region_id) using (region_id)
+           group by region_id)""",
+        list(REGIONS),
+    )
+    half_hours = HALF_HOURS_PER_DAY if complete else max(0, expected // 6 - 2)
+    add("rooftop_pv: half hours per region", rooftop >= half_hours, rooftop,
+        f"at least {half_hours}", error=False)  # fmt: skip
 
     nulls = scalar("select count(*) from dispatch_price where rrp is null") + scalar(
         "select count(*) from dispatch_region where total_demand_mw is null"

@@ -1,10 +1,11 @@
 # 0006: Publish precomputed files instead of running an API
 
-Status: Proposed, 2026-12-23. To be built with the dashboards.
+Status: Proposed, 2026-12-23. Built, and run by hand until deployment.
 
 ## Decision
 
-After each successful load the job writes compact JSON files for the site, taken from gold. The
+`nem export` writes compact JSON files for the site, taken from gold: one per day, about 27 KB each,
+and an index written last. The newest seven days are published. The
 React site reads them directly. The battery arbitrage calculator runs in the browser on the same
 files.
 

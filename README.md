@@ -4,26 +4,23 @@ A data platform for Australia's National Electricity Market (NEM). It loads the 
 demand and generation files that AEMO publishes, checks them, and shapes them into tables ready for
 a public dashboard.
 
-> **Status:** ingestion runs locally on real AEMO data. The dashboards and the Azure deployment are
+> **Status:** the pipeline and the dashboards run locally on real AEMO data. The Azure deployment is
 > designed but not built.
 
-## What it produces
+![Heat map of electricity prices in each region from 16 to 22 December 2026](docs/images/week-in-prices.png)
 
-Results for 21 December 2026, from `nem show --date 2026-12-21`:
+![Electricity output by fuel across the NEM, with batteries charging below zero](docs/images/fuel-mix.png)
 
-| Region | Average price ($/MWh) | Lowest | Highest | Average demand (MW) | Peak demand (MW) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| NSW | 73.84 | 9.74 | 113.93 | 7,140 | 9,862 |
-| Queensland | 63.85 | 0.02 | 104.96 | 6,572 | 7,863 |
-| South Australia | 93.00 | -5.22 | 349.95 | 1,820 | 2,885 |
-| Tasmania | 97.79 | -0.59 | 774.77 | 990 | 1,139 |
-| Victoria | 102.45 | -0.56 | 887.82 | 6,206 | 9,413 |
+![Battery calculator showing when a battery would buy and sell](docs/images/battery.png)
 
-That evening, prices in Victoria and Tasmania stayed at or above $300/MWh for 55 minutes from 18:20
-NEM time. Across the day, black coal supplied 36% of metered energy, wind 18%, grid-scale solar 17%
-and brown coal 16%. Rooftop solar is not included.
+_Source: AEMO, NEMWeb Dispatch, Rooftop PV and CDEII reports._
 
-_Source: AEMO, NEMWeb Dispatch and CDEII reports._
+## What it shows
+
+- **Price and demand** for each region, every five minutes.
+- **Fuel mix**, including AEMO's estimate of rooftop solar.
+- **Price spikes** at $300/MWh or more, with their length and peak.
+- **Battery calculator**: the most a battery of a chosen size could have earned at those prices.
 
 ## How it works
 
@@ -34,7 +31,7 @@ flowchart LR
     silver --> checks{"Quality checks"}
     checks -->|pass| gold["Gold<br/>chart-ready tables"]
     checks -->|fail| hold["Keep the last<br/>good data"]
-    gold -.->|planned| site["Public site"]
+    gold --> site["Dashboards"]
 ```
 
 A Python job downloads each report once and keeps the original. It rebuilds the affected day from
@@ -51,7 +48,7 @@ workload with one writer and keeps the estimated Azure cost at
 
 ## Run it
 
-You need Python 3.12 or later.
+You need Python 3.12 or later, and Node.js 22 or later for the dashboards.
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
@@ -61,10 +58,12 @@ nem run --date 2026-12-21                      # one archived day, about 7 MB
 nem show --date 2026-12-21
 nem run --date 2026-12-01 --to 2026-12-07      # backfill a week
 nem run --current                              # yesterday and today so far
-pytest
+
+nem export                                     # newest seven days, for the site
+cd site && npm ci && npm run dev               # then open the address it prints
 ```
 
-An archived day takes a few seconds. The archive holds about a year and is published roughly a day
+An archived day takes about a minute, mostly half-hourly rooftop solar files fetched one second apart. The archive holds about a year and is published roughly a day
 after each day ends. The first `--current` run takes 10 to 20 minutes, because it fetches hundreds of
 small files one second apart to respect NEMWeb's limits. Later runs fetch only what is new.
 
@@ -73,9 +72,10 @@ mark the end of each interval.
 
 ## How the numbers were checked
 
-- For 21 December 2026, all 1,440 regional prices equal those in AEMO's separate daily
+- For 16 to 22 December 2026, all 10,080 regional prices equal those in AEMO's separate daily
   `Public_Prices` report.
-- Metered supply was within 1.5% of demand across the NEM at the median interval.
+- On 21 December, metered supply was within 1.5% of demand across the NEM at the median interval.
+- The battery calculator matches a search of every possible sequence on short price series.
 - Automated tests cover repeat loads, retries, damaged files, late data, AEMO interventions and spikes
   that cross midnight. They use synthetic data and run in CI.
 

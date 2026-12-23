@@ -14,15 +14,27 @@ import re
 import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-from .config import FEEDS, GENERATORS_URL, Feed, market_date
+from .config import (
+    FEEDS,
+    GENERATORS_URL,
+    HALF_HOUR,
+    HALF_HOURS_PER_DAY,
+    ROOFTOP_ARCHIVE_URL,
+    ROOFTOP_CURRENT_URL,
+    ROOFTOP_PREFIX,
+    Feed,
+    market_date,
+)
 from .files import write_atomic
 from .nemweb import NemWebClient, NotPublishedError, ThrottledError
 
 log = logging.getLogger(__name__)
 _INTERVAL = re.compile(r"_(\d{12})_")
+_ROOFTOP_CURRENT = re.compile(rf"/{ROOFTOP_PREFIX}_(\d{{14}})_\d+\.zip$", re.IGNORECASE)
+_ROOFTOP_ARCHIVE = re.compile(rf"/{ROOFTOP_PREFIX}_(\d{{8}})\.zip$", re.IGNORECASE)
 _GENERATORS = re.compile(r"/CO2EII_AVAILABLE_GENERATORS_\d{4}_\d+_(\d{14})\.CSV$", re.IGNORECASE)
 
 
@@ -110,6 +122,42 @@ class BronzeStore:
             raise NotPublishedError(f"no versioned generator list under {GENERATORS_URL}")
         url = max(versions)[1]
         return self.fetch(client, url, self.root / "generators" / url.rsplit("/", 1)[-1])
+
+    def land_rooftop(self, client: NemWebClient, day: date) -> list[BronzeFile]:
+        """Land a day of rooftop solar estimates and return the files that hold it.
+
+        Takes the weekly zips once they cover the day, and half-hourly files until then.
+        """
+        midnight = datetime(day.year, day.month, day.day)
+        stamps = [midnight + HALF_HOUR * n for n in range(2, HALF_HOURS_PER_DAY + 2)]
+        folder = self.root / "rooftop_pv"
+        weekly = []
+        for url in client.list_files(ROOFTOP_ARCHIVE_URL):
+            if match := _ROOFTOP_ARCHIVE.search(url):
+                start = datetime.strptime(match.group(1), "%Y%m%d")
+                covered = [stamp for stamp in stamps if start <= stamp < start + timedelta(days=7)]
+                weekly.append((url, covered))
+        if sum(len(covered) for _, covered in weekly) == len(stamps):
+            wanted = [url for url, covered in weekly if covered]
+            folder /= "archive"
+        else:
+            names = {f"{stamp:%Y%m%d%H%M%S}" for stamp in stamps}
+            wanted = [
+                url
+                for url in client.list_files(ROOFTOP_CURRENT_URL)
+                if (match := _ROOFTOP_CURRENT.search(url)) and match.group(1) in names
+            ]
+            folder = folder / "current" / day.isoformat()
+        landed = []
+        for url in wanted:
+            try:
+                landed.append(self.fetch(client, url, folder / url.rsplit("/", 1)[-1]))
+            except NotPublishedError:
+                log.warning("%s aged out between listing and download", url)
+            except ThrottledError:
+                log.warning("NEMWeb is refusing requests; the next run resumes at %s", url)
+                break
+        return landed
 
     def has_archive(self, day: date) -> bool:
         return all(_committed(self._archive_path(feed, day)) for feed in FEEDS)

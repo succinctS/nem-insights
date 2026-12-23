@@ -16,6 +16,7 @@ def write_atomic(path: Path, content: bytes) -> None:
     try:
         with os.fdopen(handle, "wb") as stream:
             stream.write(content)
+        os.chmod(temporary, 0o644)  # mkstemp makes private files, which a web server cannot read
         os.replace(temporary, path)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)

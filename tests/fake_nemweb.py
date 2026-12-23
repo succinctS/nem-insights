@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta
 
 import httpx
 
-from nem_insights.config import DISPATCH_IS, DISPATCH_SCADA, REGIONS
+from nem_insights.config import DISPATCH_IS, DISPATCH_SCADA, REGIONS, ROOFTOP_PREFIX
 
 DAY = date(2026, 12, 21)
 UNITS = {"COAL1": ("NSW1", "Black coal", 4000.0), "WIND1": ("VIC1", "Wind", 1200.0),
@@ -47,6 +47,25 @@ def scada_report(end: datetime) -> str:
     )  # fmt: skip
 
 
+def rooftop_report(end: datetime) -> str:
+    return mms(
+        "I,ROOFTOP,ACTUAL,2,INTERVAL_DATETIME,REGIONID,POWER,QI,TYPE,LASTCHANGED",
+        *(f'D,ROOFTOP,ACTUAL,2,"{end:%Y/%m/%d %H:%M:%S}",{r},{end.hour * 10},1,MEASUREMENT,""'
+          for r in (*REGIONS, "QLDC")),
+    )  # fmt: skip
+
+
+def rooftop_files(first: datetime, count: int) -> dict[str, bytes]:
+    """Half-hourly files. Each is stamped half an hour after the interval it holds."""
+    files = {}
+    for n in range(count):
+        stamp = first + timedelta(minutes=30 * n)
+        stem = f"{ROOFTOP_PREFIX}_{stamp:%Y%m%d%H%M%S}_{n:016d}"
+        report = rooftop_report(stamp - timedelta(minutes=30))
+        files[f"{stem}.zip"] = zipped({f"{stem}.csv": report})
+    return files
+
+
 def generator_report() -> str:
     return mms(
         "I,CO2EII,PUBLISHING,1,STATIONNAME,DUID,GENSETID,REGIONID,CO2E_EMISSIONS_FACTOR,"
@@ -74,6 +93,15 @@ class FakeNemWeb:
     def publish_generators(self) -> None:
         name = "CO2EII_AVAILABLE_GENERATORS_2026_51_20261223091933.CSV"
         self.files[f"/REPORTS/CURRENT/CDEII/{name}"] = generator_report().encode()
+
+    def publish_rooftop_current(self, first: datetime, count: int) -> None:
+        for name, content in rooftop_files(first, count).items():
+            self.files[f"/REPORTS/CURRENT/ROOFTOP_PV/ACTUAL/{name}"] = content
+
+    def publish_rooftop_week(self, start: datetime) -> None:
+        name = f"{ROOFTOP_PREFIX}_{start:%Y%m%d}.zip"
+        content = zipped(rooftop_files(start, 7 * 48))
+        self.files[f"/REPORTS/ARCHIVE/ROOFTOP_PV/ACTUAL/{name}"] = content
 
     def publish_archive(self, day: date = DAY, reports: dict[datetime, str] | None = None) -> None:
         ends = intervals(day)

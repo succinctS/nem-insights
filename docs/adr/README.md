@@ -13,3 +13,5 @@ To change a decision, add a new record that supersedes the old one.
 | [0006](0006-static-publication.md) | Publish precomputed files instead of running an API | Proposed |
 | [0007](0007-quality-gates-and-lineage.md) | Quality checks that block publication, and a lineage record per run | Proposed |
 | [0008](0008-price-spike-definition.md) | A price spike is $300/MWh or more | Proposed |
+| [0009](0009-battery-model.md) | The battery calculator finds the best possible result with hindsight | Proposed |
+| [0010](0010-front-end.md) | React with charts drawn directly in SVG | Proposed |

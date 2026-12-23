@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 
 GOLD_INPUTS = {
     "region_interval": ["silver.dispatch_price", "silver.dispatch_region"],
-    "fuel_mix_interval": ["silver.unit_scada", "silver.generator"],
+    "fuel_mix_interval": ["silver.unit_scada", "silver.rooftop_pv", "silver.generator"],
     "region_day": ["gold.region_interval"],
     "price_spike_event": ["gold.region_interval"],
 }
@@ -36,8 +36,9 @@ def run_day(root: Path, client: NemWebClient, day: date, *, current: bool = Fals
     else:
         bronze.land_archive(client, day)
     generators = bronze.land_generators(client)
+    rooftop = bronze.land_rooftop(client, day)
 
-    silver_outputs, inputs = silver.build(root, bronze, generators, day)
+    silver_outputs, inputs = silver.build(root, bronze, generators, rooftop, day)
     with silver_day(root, day) as connection:
         checks = quality.run(connection, day, complete=bronze.has_archive(day))
     failures = [check for check in checks if not check.passed and check.severity == "error"]

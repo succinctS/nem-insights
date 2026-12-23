@@ -51,6 +51,14 @@ class Feed:
 DISPATCH_IS = Feed("dispatch_is", "DispatchIS_Reports", "PUBLIC_DISPATCHIS")
 DISPATCH_SCADA = Feed("dispatch_scada", "Dispatch_SCADA", "PUBLIC_DISPATCHSCADA")
 FEEDS = (DISPATCH_IS, DISPATCH_SCADA)
+# Half-hourly estimates. A file is stamped half an hour after the interval it holds. Recent files
+# are in CURRENT for two weeks, then in weekly zips named after their first day.
+ROOFTOP_PREFIX = "PUBLIC_ROOFTOP_PV_ACTUAL_MEASUREMENT"
+ROOFTOP_CURRENT_URL = f"{BASE_URL}/REPORTS/CURRENT/ROOFTOP_PV/ACTUAL/"
+ROOFTOP_ARCHIVE_URL = f"{BASE_URL}/REPORTS/ARCHIVE/ROOFTOP_PV/ACTUAL/"
+HALF_HOUR = timedelta(minutes=30)
+HALF_HOURS_PER_DAY = 48
+
 GENERATORS_URL = f"{BASE_URL}/REPORTS/CURRENT/CDEII/"
 
 # AEMO's CO2E_ENERGY_SOURCE values, lower-cased, to the groups shown on the site.
