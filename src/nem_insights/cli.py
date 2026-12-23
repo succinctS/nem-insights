@@ -1,0 +1,94 @@
+"""Command line: `nem run` loads data and `nem show` prints a loaded day."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+from . import pipeline
+from .config import DATA_DIR, nem_today
+from .nemweb import NemWebClient, NotPublishedError
+from .quality import QualityError
+from .sql import connect
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="nem", description=__doc__)
+    parser.add_argument("--data-dir", type=Path, default=DATA_DIR)
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run", help="load one day, a range of days, or the live day")
+    run.add_argument("--date", type=date.fromisoformat, help="default: two days ago, NEM time")
+    run.add_argument("--to", type=date.fromisoformat, help="last day of a backfill")
+    run.add_argument("--current", action="store_true", help="today and yesterday, 5-minute files")
+    show = commands.add_parser("show", help="print the summary of a loaded day")
+    show.add_argument("--date", type=date.fromisoformat, required=True)
+    return parser
+
+
+def _days(args: argparse.Namespace) -> list[date]:
+    if args.current:
+        return [nem_today() - timedelta(days=1), nem_today()]
+    first = args.date or nem_today() - timedelta(days=2)
+    last = args.to or first
+    return [first + timedelta(days=n) for n in range((last - first).days + 1)]
+
+
+def _run(args: argparse.Namespace) -> int:
+    failed = False
+    with NemWebClient() as client:
+        for day in _days(args):
+            try:
+                record = pipeline.run_day(args.data_dir, client, day, current=args.current)
+            except NotPublishedError as error:
+                print(f"{day}: not on NEMWeb: {error}", file=sys.stderr)
+                failed = True
+            except QualityError as error:
+                print(error, file=sys.stderr)
+                failed = True
+            else:
+                passed = sum(check["passed"] for check in record["checks"])
+                print(f"{day}: published, {passed} of {len(record['checks'])} checks passed")
+    return int(failed)
+
+
+def _show(args: argparse.Namespace) -> int:
+    gold = args.data_dir / "gold"
+    partition = f"market_date={args.date}"
+    if not (gold / "region_day" / partition).exists():
+        print(f"{args.date} is not loaded. Run: nem run --date {args.date}", file=sys.stderr)
+        return 1
+    with connect() as connection:
+        print("Price ($/MWh) and demand (MW) by region")
+        connection.sql(
+            f"""select region_id, intervals, avg_rrp, min_rrp, max_rrp, negative_intervals,
+                spike_intervals, avg_demand_mw, max_demand_mw
+                from read_parquet('{gold}/region_day/{partition}/data.parquet')"""
+        ).show()
+        print("NEM energy by fuel (GWh). Excludes rooftop solar.")
+        connection.sql(
+            f"""select fuel_group, round(sum(generation_mw) / 12000, 2) as generated_gwh,
+                round(sum(consumption_mw) / 12000, 2) as consumed_gwh,
+                round(100 * sum(generation_mw) / sum(sum(generation_mw)) over (), 1) as share_pct
+                from read_parquet('{gold}/fuel_mix_interval/{partition}/data.parquet')
+                group by 1 order by 2 desc"""
+        ).show()
+        print("Price spike events")
+        connection.sql(
+            f"""select * from read_parquet('{gold}/price_spike_event/data.parquet')
+                where start_time >= '{args.date}' and start_time < date '{args.date}' + 1"""
+        ).show()
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    args = _parser().parse_args(argv)
+    return _run(args) if args.command == "run" else _show(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

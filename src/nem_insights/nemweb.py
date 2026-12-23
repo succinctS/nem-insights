@@ -1,0 +1,79 @@
+"""HTTP client for NEMWeb: directory listings and downloads, with retries."""
+
+from __future__ import annotations
+
+import logging
+import re
+from urllib.parse import urljoin
+
+import httpx
+from tenacity import (
+    Retrying,
+    before_sleep_log,
+    retry_if_exception,
+    stop_after_attempt,
+    wait_random_exponential,
+)
+
+from . import config
+
+log = logging.getLogger(__name__)
+_HREF = re.compile(r'href="([^"]+)"', re.IGNORECASE)
+
+
+class NotPublishedError(Exception):
+    """NEMWeb answered 404: the file is not there yet, or has aged out."""
+
+
+def _is_transient(error: BaseException) -> bool:
+    if isinstance(error, httpx.HTTPStatusError):
+        return error.response.status_code == 429 or error.response.status_code >= 500
+    # A proxy refusal is a policy decision, so repeating the request cannot help.
+    return isinstance(error, httpx.TransportError) and not isinstance(error, httpx.ProxyError)
+
+
+class NemWebClient:
+    """Makes one request at a time, to stay a polite user of a free public service."""
+
+    def __init__(
+        self,
+        transport: httpx.BaseTransport | None = None,
+        attempts: int = 5,
+        max_wait: float = 60,
+    ) -> None:
+        self._http = httpx.Client(
+            transport=transport,
+            timeout=httpx.Timeout(60, connect=15),
+            follow_redirects=True,
+            headers={"User-Agent": config.USER_AGENT},
+        )
+        self._attempts = attempts
+        self._max_wait = max_wait
+
+    def __enter__(self) -> NemWebClient:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._http.close()
+
+    def get(self, url: str) -> httpx.Response:
+        retrying = Retrying(
+            retry=retry_if_exception(_is_transient),
+            stop=stop_after_attempt(self._attempts),
+            wait=wait_random_exponential(multiplier=1, max=self._max_wait),
+            before_sleep=before_sleep_log(log, logging.WARNING),
+            reraise=True,
+        )
+        return retrying(self._get_once, url)
+
+    def _get_once(self, url: str) -> httpx.Response:
+        response = self._http.get(url)
+        if response.status_code == 404:
+            raise NotPublishedError(url)
+        response.raise_for_status()
+        return response
+
+    def list_files(self, url: str) -> list[str]:
+        """Absolute URLs of the files in a NEMWeb directory, sorted by name."""
+        links = (urljoin(url, href) for href in _HREF.findall(self.get(url).text))
+        return sorted(link for link in links if link.lower().endswith((".zip", ".csv")))
