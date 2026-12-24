@@ -4,7 +4,17 @@ from datetime import datetime, timedelta
 import httpx
 import pyarrow.parquet as pq
 import pytest
-from fake_nemweb import DAY, dispatch_report, intervals
+from fake_nemweb import (
+    DAY,
+    UNITS,
+    dispatch_report,
+    intervals,
+    link_row,
+    price_row,
+    region_row,
+    scada_report,
+    table,
+)
 
 from nem_insights import mms, pipeline
 from nem_insights.bronze import BronzeStore
@@ -113,11 +123,9 @@ def test_separate_spikes_stay_separate(tmp_path, nemweb, client):
 
 def test_intervention_takes_price_from_run_0_and_megawatts_from_run_1(tmp_path, nemweb, client):
     end = intervals()[0]
-    stamp = f"{end:%Y/%m/%d %H:%M:%S}"
     extra = [
-        f'D,DISPATCH,REGIONSUM,9,"{stamp}",1,NSW1,1,1,1111,2000,1000,0',
-        "I,DISPATCH,PRICE,5,SETTLEMENTDATE,RUNNO,REGIONID,DISPATCHINTERVAL,INTERVENTION,RRP",
-        f'D,DISPATCH,PRICE,5,"{stamp}",1,NSW1,1,1,77',
+        *table("DISPATCH,REGIONSUM", 9, [region_row(end, "NSW1", 1, TOTALDEMAND=1111)]),
+        *table("DISPATCH,PRICE", 5, [price_row(end, "NSW1", 77, 1)]),
     ]
     nemweb.publish_archive(reports={end: dispatch_report(end, extra=extra)})
     pipeline.run_day(tmp_path, client, DAY)
@@ -205,6 +213,118 @@ def test_export_writes_what_the_site_reads(tmp_path, nemweb, client):
     assert day["fuel"]["NSW1"]["Black coal"] == [4000] * 48
     assert day["fuel"]["NSW1"]["Rooftop solar"][24] == 120  # the half hour ending 12:30
     assert day["charging"]["SA1"] == [-200] * 48
+
+
+def test_interconnector_limits_are_told_apart(tmp_path, nemweb, client):
+    end = intervals()[0]
+    links = {
+        "VIC1-NSW1": (400, 400.5, -300), "V-SA": (-299.5, 500, -300), "NSW1-SA1": (150, 150, 150),
+        "V-S-MNSP1": (0, 0, 0), "T-V-MNSP1": (100, 400, -400),
+    }  # fmt: skip
+    nemweb.publish_archive(reports={end: dispatch_report(end, links=links)})
+    pipeline.run_day(tmp_path, client, DAY)
+    found = {
+        row["interconnector_id"]: (row["at_limit"], row["limited_by"])
+        for row in gold(tmp_path, "interconnector_interval")[:7]
+    }
+    assert found["VIC1-NSW1"] == ("export", "VIC1-NSW1_OUT")
+    assert found["V-SA"] == ("import", "V-SA_IN")
+    assert found["NSW1-SA1"] == ("fixed", "NSW1-SA1_OUT")
+    assert found["V-S-MNSP1"] == ("closed", None)
+    assert found["T-V-MNSP1"] == (None, None)
+
+
+def test_constraints_that_only_buy_frequency_services_are_left_out(tmp_path, nemweb, client):
+    ends = intervals()[:3]
+    bound = {"N>LINE": -20.0, "F_I+RAISE": 5.0}
+    nemweb.publish_archive(reports={e: dispatch_report(e, constraints=bound) for e in ends})
+    pipeline.run_day(tmp_path, client, DAY)
+    assert gold(tmp_path, "constraint_day") == [
+        {"constraint_id": "N>LINE", "intervals": 3, "avg_marginal_value": 20.0}
+    ]
+
+
+def test_battery_energy_averages_the_readings_at_each_end_of_an_interval(tmp_path, nemweb, client):
+    ends = intervals()
+    # The battery is idle but for one reading, so half of it falls in each neighbouring interval.
+    idle = {unit: mw for unit, (_, _, mw) in UNITS.items()} | {"BATT1": 0}
+    scada = {end: scada_report(end, idle) for end in ends}
+    scada[ends[5]] = scada_report(ends[5], idle | {"BATT1": 120})
+    prices = {ends[4]: 100.0, ends[5]: 300.0}
+    reports = {end: dispatch_report(end, {"SA1": price}) for end, price in prices.items()}
+    nemweb.publish_archive(reports=reports, scada=scada)
+    pipeline.run_day(tmp_path, client, DAY)
+    (battery,) = gold(tmp_path, "battery_day")
+    assert (battery["sold_mwh"], battery["bought_mwh"], battery["sales"]) == (10, 0, 2000)
+
+
+def test_a_spike_names_the_stations_that_moved_and_the_constraints_that_bound(
+    tmp_path, nemweb, client
+):
+    ends = intervals()
+    usual = {unit: mw for unit, (_, _, mw) in UNITS.items()}
+    scada = {end: scada_report(end, usual | {"WIND1": 700}) for end in ends[100:]}
+    spike = dispatch_report(ends[100], {"VIC1": 900.0}, constraints={"V>TIGHT": -50.0})
+    nemweb.publish_archive(reports={ends[100]: spike}, scada=scada)
+    pipeline.run_day(tmp_path, client, DAY)
+    export(tmp_path, tmp_path / "site")
+    (event,) = json.loads((tmp_path / "site" / "index.json").read_text())["spikes"]
+    assert event["stations"] == [["WIND1 station", "Wind", 1200, 700]]
+    assert event["constraints"] == [["V>TIGHT", 1, 50]]
+
+
+def test_rebuild_uses_bronze_and_never_the_network(tmp_path, nemweb, client):
+    nemweb.publish_archive()
+    nemweb.publish_rooftop_current(datetime(2026, 12, 21, 0, 0), 60)
+    first = pipeline.run_day(tmp_path, client, DAY)
+    nemweb.requests.clear()
+    assert pipeline.run_day(tmp_path, None, DAY)["outputs"] == first["outputs"]
+    assert not nemweb.requests
+
+
+def test_a_new_interconnector_and_missing_flow_are_warnings(tmp_path, nemweb, client):
+    reports = {
+        end: dispatch_report(
+            end,
+            regions={"TAS1": {"NETINTERCHANGE": 400}},
+            extra=table("DISPATCH,INTERCONNECTORRES", 3, [link_row(end, "NEW-LINK")]),
+        )
+        for end in intervals()
+    }
+    nemweb.publish_archive(reports=reports)
+    nemweb.publish_rooftop_current(datetime(2026, 12, 21, 0, 0), 60)
+    record = pipeline.run_day(tmp_path, client, DAY)
+    assert record["status"] == "published"
+    assert [c["name"] for c in record["checks"] if not c["passed"]] == [
+        "every interconnector is known",
+        "interconnector flows against net interchange",
+    ]
+
+
+def test_export_carries_flows_limits_and_lineage(tmp_path, nemweb, client):
+    ends = intervals()
+    held = {"VIC1-NSW1": (400, 400, -300)}
+    nemweb.publish_archive(reports={e: dispatch_report(e, links=held) for e in ends[2:5]})
+    pipeline.run_day(tmp_path, client, DAY)
+    export(tmp_path, tmp_path / "site")
+
+    def read(name):
+        return json.loads((tmp_path / "site" / f"{name}.json").read_text())
+
+    link = read("network/2026-12-21")["links"]["VIC1-NSW1"]
+    assert link["held"] == [[2, 3, "export", "VIC1-NSW1_OUT"]]
+    assert (link["flow"][1], link["flow"][2], link["export"][2]) == (0, 400, 400)
+    weather = read("days/2026-12-21")["weather"]["VIC1"]
+    assert (weather["wind_available"][0], weather["wind_used"][0]) == (300, 240)
+    daily = read("daily")
+    assert ["2026-12-21", "NSW1", "raisereg", 1.5, 1.5] in daily["fcas"]
+    run = read("runs/2026-12-21")
+    tables = {table["name"]: table for table in run["tables"]}
+    (source,) = tables["silver.dispatch_price"]["inputs"]
+    assert (source["name"], source["files"]) == ("bronze.dispatch_is", 1)
+    assert source["url"].endswith("PUBLIC_DISPATCHIS_20261221.zip")
+    assert [i["name"] for i in tables["gold.region_day"]["inputs"]] == ["gold.region_interval"]
+    assert len(run["checks"]) == read("index")["runs"][0]["total"]
 
 
 def test_midnight_belongs_to_the_day_before():

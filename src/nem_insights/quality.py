@@ -11,10 +11,18 @@ from datetime import date
 
 import duckdb
 
-from .config import HALF_HOURS_PER_DAY, INTERVALS_PER_DAY, MARKET_FLOOR_PRICE, REGIONS, price_cap
+from .config import (
+    HALF_HOURS_PER_DAY,
+    INTERCONNECTORS,
+    INTERVALS_PER_DAY,
+    MARKET_FLOOR_PRICE,
+    REGIONS,
+    price_cap,
+)
 
 MAX_UNMAPPED_SHARE = 0.02
 MAX_BALANCE_GAP = 0.10
+MAX_INTERCHANGE_GAP = 100.0
 
 
 @dataclass(frozen=True)
@@ -127,6 +135,36 @@ def run(connection: duckdb.DuckDBPyConnection, day: date, complete: bool) -> lis
     add(
         "NEM supply against demand, median gap", gap <= MAX_BALANCE_GAP,
         f"{gap:.1%}", f"at most {MAX_BALANCE_GAP:.0%}", error=False,
+    )  # fmt: skip
+
+    links = [
+        row[0]
+        for row in connection.execute(
+            "select distinct interconnector_id from dispatch_interconnector order by 1"
+        ).fetchall()
+    ]
+    add("every interconnector is known", links == sorted(INTERCONNECTORS), links,
+        sorted(INTERCONNECTORS), error=False)  # fmt: skip
+
+    # Each region's flows should add up to the net interchange AEMO reports, apart from losses.
+    connection.execute("create or replace temp table link (id varchar, region varchar, way int)")
+    connection.executemany(
+        "insert into link values (?, ?, ?)",
+        [(link, region, way) for link, pair in INTERCONNECTORS.items()
+         for region, way in zip(pair, (1, -1), strict=True)],
+    )  # fmt: skip
+    worst = scalar(
+        """with flow as (
+             select interval_end, intervention, region as region_id, sum(flow_mw * way) as mw
+             from dispatch_interconnector join link on id = interconnector_id group by all)
+           select max(gap) from (
+             select region_id, median(abs(mw - net_interchange_mw)) as gap
+             from flow join dispatch_region using (interval_end, intervention, region_id)
+             group by 1)"""
+    )
+    add(
+        "interconnector flows against net interchange", worst <= MAX_INTERCHANGE_GAP,
+        f"{worst:.0f} MW", f"at most {MAX_INTERCHANGE_GAP:.0f} MW", error=False,
     )  # fmt: skip
     return checks
 

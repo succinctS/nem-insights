@@ -26,6 +26,9 @@ MARKET_PRICE_CAPS = {
     date(2025, 7, 1): 20_300.0,
     date(2026, 7, 1): 23_200.0,
 }
+# Cumulative price threshold, from the same schedule. When a region's prices over seven days add up
+# to more than this, AEMO caps them.
+CUMULATIVE_PRICE_THRESHOLDS = {date(2026, 7, 1): 2_225_900.0}
 SPIKE_THRESHOLD = 300.0  # $/MWh, the strike of a standard cap contract (ADR 0008)
 
 
@@ -58,6 +61,21 @@ ROOFTOP_CURRENT_URL = f"{BASE_URL}/REPORTS/CURRENT/ROOFTOP_PV/ACTUAL/"
 ROOFTOP_ARCHIVE_URL = f"{BASE_URL}/REPORTS/ARCHIVE/ROOFTOP_PV/ACTUAL/"
 HALF_HOUR = timedelta(minutes=30)
 HALF_HOURS_PER_DAY = 48
+
+# Frequency control services, by the column prefix AEMO uses in DISPATCH.PRICE.
+FCAS_MARKETS = tuple(f"{way}{speed}" for way in ("RAISE", "LOWER")
+                     for speed in ("1SEC", "6SEC", "60SEC", "5MIN", "REG"))  # fmt: skip
+
+# Each interconnector's regions. A positive flow goes from the first to the second.
+INTERCONNECTORS = {
+    "N-Q-MNSP1": ("NSW1", "QLD1"),
+    "NSW1-QLD1": ("NSW1", "QLD1"),
+    "NSW1-SA1": ("NSW1", "SA1"),
+    "T-V-MNSP1": ("TAS1", "VIC1"),
+    "V-S-MNSP1": ("VIC1", "SA1"),
+    "V-SA": ("VIC1", "SA1"),
+    "VIC1-NSW1": ("VIC1", "NSW1"),
+}
 
 GENERATORS_URL = f"{BASE_URL}/REPORTS/CURRENT/CDEII/"
 
@@ -93,6 +111,12 @@ def price_cap(day: date) -> float:
     if not starts:
         raise ValueError(f"no market price cap configured for {day}")
     return MARKET_PRICE_CAPS[max(starts)]
+
+
+def cumulative_price_threshold(day: date) -> float | None:
+    """Threshold in force on a day, or None before the first one listed."""
+    starts = [start for start in CUMULATIVE_PRICE_THRESHOLDS if start <= day]
+    return CUMULATIVE_PRICE_THRESHOLDS[max(starts)] if starts else None
 
 
 def nem_today() -> date:

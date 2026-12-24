@@ -29,6 +29,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     run.add_argument("--to", type=date.fromisoformat, help="last day of a backfill")
     run.add_argument("--current", action="store_true", help="use the live 5-minute files")
+    rebuild = commands.add_parser("rebuild", help="rebuild days from bronze, without a download")
+    rebuild.add_argument("--date", type=date.fromisoformat, required=True)
+    rebuild.add_argument("--to", type=date.fromisoformat, help="last day")
     show = commands.add_parser("show", help="print the summary of a loaded day")
     show.add_argument("--date", type=date.fromisoformat, required=True)
     site = commands.add_parser("export", help="write the newest days as JSON for the site")
@@ -65,6 +68,20 @@ def _run(args: argparse.Namespace) -> int:
             else:
                 passed = sum(check["passed"] for check in record["checks"])
                 print(f"{day}: published, {passed} of {len(record['checks'])} checks passed")
+    return int(failed)
+
+
+def _rebuild(args: argparse.Namespace) -> int:
+    failed = False
+    for day in [
+        args.date + timedelta(days=n) for n in range(((args.to or args.date) - args.date).days + 1)
+    ]:
+        try:
+            pipeline.run_day(args.data_dir, None, day)
+            print(f"{day}: rebuilt")
+        except (QualityError, FileNotFoundError) as error:
+            print(f"{day}: {error}", file=sys.stderr)
+            failed = True
     return int(failed)
 
 
@@ -108,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
         days = export(args.data_dir, args.out, args.days)
         print(f"exported {days[0]} to {days[-1]} to {args.out}")
         return 0
-    return _run(args) if args.command == "run" else _show(args)
+    return {"run": _run, "rebuild": _rebuild, "show": _show}[args.command](args)
 
 
 if __name__ == "__main__":

@@ -140,7 +140,7 @@ export function Choice<T extends string | number>({ label, value, onChange, opti
   return (
     <div className="choice" role="group" aria-label={label}>
       {options.map(([key, text, title]) => (
-        <button key={key} type="button" aria-pressed={key === value} aria-label={title} title={title} onClick={() => onChange(key)}>
+        <button key={key} type="button" aria-pressed={key === value} aria-label={title && `${text}, ${title}`} title={title} onClick={() => onChange(key)}>
           {text}
         </button>
       ))}

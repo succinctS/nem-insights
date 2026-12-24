@@ -1,6 +1,6 @@
 # 0008: A price spike is $300/MWh or more
 
-Status: Proposed, 2026-12-23
+Status: Accepted, 2026-12-23
 
 ## Decision
 

@@ -1,0 +1,27 @@
+# Loads one real day each week, so a change in AEMO's files is noticed before a visitor notices it.
+name: AEMO feed check
+on:
+  schedule:
+    - cron: "0 20 * * 0" # Monday 06:00 in Brisbane
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e .
+      - name: Load the day before yesterday
+        run: nem run
+      - name: Export it for the site
+        run: nem export
+      - name: List any warnings
+        if: always()
+        run: jq -r '.checks[] | select(.passed | not) | "\(.severity) \(.name) found \(.observed), expected \(.expected)"' data/runs/*/*.json

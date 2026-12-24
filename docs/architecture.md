@@ -12,7 +12,7 @@ running on a local machine. **Designed but not built:** the Azure infrastructure
 ```mermaid
 flowchart TB
     visitor["<b>Visitor</b><br/>[Person]<br/>Energy hiring manager, client<br/>or anyone curious"]
-    system["<b>nem-insights</b><br/>[Software system]<br/>Loads, checks and presents<br/>NEM price, demand and fuel data"]
+    system["<b>nem-insights</b><br/>[Software system]<br/>Loads, checks and presents<br/>NEM price, network and fuel data"]
     aemo["<b>AEMO NEMWeb</b><br/>[External system]<br/>Public market reports,<br/>every five minutes"]
     visitor -->|"Views dashboards<br/>[HTTPS]"| system
     system -->|"Downloads reports<br/>[HTTPS]"| aemo
@@ -69,7 +69,7 @@ flowchart TB
 ```mermaid
 flowchart LR
     subgraph bronze["Bronze: as published"]
-        dis["dispatch_is<br/>price and region summary"]
+        dis["dispatch_is<br/>price, region, network"]
         scada["dispatch_scada<br/>output by unit"]
         roof["rooftop_pv<br/>half-hourly estimate"]
         gens["generators<br/>unit to fuel"]
@@ -77,6 +77,8 @@ flowchart LR
     subgraph silver["Silver: typed, no duplicates"]
         price["dispatch_price"]
         region["dispatch_region"]
+        link["dispatch_interconnector"]
+        constraint["dispatch_constraint"]
         unit["unit_scada"]
         rooftop["rooftop_pv"]
         generator["generator"]
@@ -86,28 +88,32 @@ flowchart LR
         ri["region_interval"]
         fuel["fuel_mix_interval"]
         day["region_day"]
-        spike["price_spike_event"]
+        network["interconnector_interval<br/>constraint_day, fcas_day"]
+        battery["battery_day"]
+        spike["price_spike_event<br/>_station, _constraint"]
     end
-    dis --> price & region
+    dis --> price & region & link & constraint
     scada --> unit
     roof --> rooftop
     gens --> generator
-    price & region & unit & rooftop & generator --> checks
+    price & region & link & constraint & unit & rooftop & generator --> checks
     checks -->|"price, region"| ri
     checks -->|"unit, rooftop, generator"| fuel
-    ri --> day & spike
+    checks -->|"price, link, constraint"| network
+    checks -->|"unit, generator"| battery
+    ri --> day & spike & battery
 ```
 
 1. **Fetch.** The live run lists NEMWeb's current directories and downloads what is new. A backfill
    downloads one archive per day. Timeouts, 429 and server errors are retried with growing, random
    waits, five attempts in all.
 2. **Land.** Each file is stored unchanged with its URL, hash and fetch time.
-3. **Refine.** The day's silver tables are rebuilt from bronze.
+3. **Refine.** The day's silver tables are rebuilt from bronze. `nem rebuild` starts here, with no download.
 4. **Check.** If an error-level check fails, the run stops and the last good gold stays in place.
 5. **Publish.** The day's gold tables are rebuilt, and spike events are rebuilt across all days.
 6. **Record.** A JSON file under `runs/` holds the check results and the lineage of each output.
 7. **Export.** `nem export` writes the newest 24 hours as `live.json` for the live page, then the newest
-   28 days as JSON for the analysis page.
+   28 days as JSON for the analysis page, with the run records, so a visitor can trace any table to AEMO's files.
 
 ## The two pages
 
@@ -123,10 +129,16 @@ deployed. See [ADR 0014](adr/0014-live-page.md).
 
 | Table | One row per | Feeds |
 | --- | --- | --- |
-| `region_interval` | Region and five minutes: price, demand, available generation, interchange | Price and demand, battery calculator |
+| `region_interval` | Region and five minutes: price, demand, available generation, interchange, wind and solar allowed and used, stored energy | Price and demand, battery calculator |
 | `fuel_mix_interval` | Region, fuel and five minutes: MW generated, MW consumed | Fuel mix |
 | `region_day` | Region and day: average, demand-weighted, lowest and highest price, counts, energy | Summaries |
-| `price_spike_event` | Event: start, end, peak and average price | Price spike events |
+| `interconnector_interval` | Link and five minutes: flow, limits, whether it was held and by what | Network |
+| `constraint_day` | Binding constraint and day: intervals and average marginal value | Network |
+| `fcas_day` | Region, frequency service and day: average and highest price | Prices |
+| `battery_day` | Battery and day: energy and value sold and bought, highest power | Batteries |
+| `price_spike_event` | Event: start, end, peak and average price | Price spikes |
+| `price_spike_station` | Event and station that moved 50 MW or more in the hour before | Price spikes |
+| `price_spike_constraint` | Event and constraint that was binding | Price spikes |
 
 Positive `net_interchange_mw` means the region is exporting. `consumption_mw` is zero or negative and
 is mostly batteries charging.
@@ -142,6 +154,7 @@ is mostly batteries charging.
 | The same day is loaded twice | Identical output |
 | The load stops running | The live page keeps the last data, says how old it is and is marked "Delayed" |
 | Live files expire before being loaded | The daily archive, published about a day later, fills the gap |
+| AEMO renames or drops a column | The load fails by name, and the weekly feed check shows it |
 
 ## Security
 
