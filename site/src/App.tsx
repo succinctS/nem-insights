@@ -5,6 +5,7 @@ import { BatteryPanel, Fleet, Stored } from "./batteryPanel";
 import { LINKS, MINUTE, REGIONS, REGION_NAMES, clock, code, dollars, fullDay, load, loadDaily, loadNetwork, nem, percent, whole, type Daily, type Index, type Region } from "./data";
 import { PER_DAY, build, buildNetwork, extent, linkUse, mean, spill, summary, type Model, type Network, type Span } from "./model";
 import { NetworkView } from "./network";
+import { Pages } from "./pages";
 import { Choice, Panel } from "./plot";
 import { SpillByHour, SpillTable, SpillTimeline } from "./renewables";
 import { VIEWS, read, write, type Address, type View } from "./address";
@@ -212,6 +213,7 @@ function Dashboard({ index, model, more, failed }: { index: Index; model: Model;
         <div className="wrap">
           <h1>NEM Insights</h1>
           <p>National Electricity Market, five-minute dispatch</p>
+          <Pages at="analysis" />
         </div>
       </header>
       <Latest model={model} region={region} onSelect={setRegion} />

@@ -1,7 +1,7 @@
 import { scaleLinear } from "d3-scale";
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { setCursor, useCursor } from "./cursor";
-import { MINUTE, REGIONS, REGION_NAMES, clock, code, dollars, fullDay, nem, percent, whole, type Daily, type Region } from "./data";
+import { BANDS, MINUTE, REGIONS, REGION_NAMES, band, clock, code, dollars, fullDay, nem, percent, whole, type Daily, type Region } from "./data";
 import { At, Frame, linear } from "./frame";
 import { BATTERY, HALF, PER_DAY, duration, extent, mean, profile, shares, spread, summary, type Model, type Span, cumulative } from "./model";
 import { FUELS } from "./data";
@@ -12,18 +12,6 @@ interface Props {
   region: Region;
   span: Span;
 }
-
-/** Price bands shared by the heat calendar and its key. Red is dear, teal is below zero. */
-export const BANDS: [number, string, string][] = [
-  [-50, "Below −50", "--heat-0"],
-  [0, "−50 to 0", "--heat-1"],
-  [50, "0 to 50", "--heat-2"],
-  [100, "50 to 100", "--heat-3"],
-  [150, "100 to 150", "--heat-4"],
-  [300, "150 to 300", "--heat-5"],
-  [Infinity, "300 or more", "--heat-6"],
-];
-export const band = (price: number) => BANDS.findIndex(([below]) => price < below);
 
 export function RegionTable({ model, region, span, threshold, onSelect }: Props & { threshold: number; onSelect: (region: Region) => void }) {
   const rows = useMemo(() => REGIONS.map((r) => ({ r, ...summary(model.regions[r], span, threshold) })), [model, span, threshold]);

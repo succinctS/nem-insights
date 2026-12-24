@@ -1,22 +1,8 @@
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
-import AxeBuilder from "@axe-core/playwright";
-import { expect, test as base, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { overflow, test, violations } from "./market";
 
-const DATA = fileURLToPath(new URL("./data/", import.meta.url));
 const VIEWS = { market: "Market", network: "Network", prices: "Prices", renewables: "Wind and solar", spikes: "Price spikes", batteries: "Batteries", data: "Data" };
-
-/** Every test runs on the invented market from tests/make_site_data.py and fails on any page error. */
-const test = base.extend({
-  page: async ({ page }, use) => {
-    const errors: string[] = [];
-    page.on("pageerror", (e) => errors.push(e.message));
-    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-    await page.route("**/data/**", async (route) => route.fulfill({ contentType: "application/json", body: await readFile(DATA + new URL(route.request().url()).pathname.split("/data/")[1]) }));
-    await use(page);
-    expect(errors).toEqual([]);
-  },
-});
 
 const open = async (page: Page, hash = "") => {
   await page.goto(`/#${hash}`);
@@ -28,14 +14,8 @@ for (const [view, title] of Object.entries(VIEWS)) {
   test(`${title} fits the screen and passes the accessibility rules`, async ({ page }) => {
     await open(page, view);
     await expect(page.getByRole("link", { name: title, exact: true })).toHaveAttribute("aria-current", "page");
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
-    const found: string[] = [];
-    for (const colorScheme of ["light", "dark"] as const) {
-      await page.emulateMedia({ colorScheme });
-      const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-      found.push(...violations.map((v) => `${colorScheme} ${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 4).join(" | ")}`));
-    }
-    expect(found).toEqual([]);
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    expect(await violations(page)).toEqual([]);
   });
 }
 

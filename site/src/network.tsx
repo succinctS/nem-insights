@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { setCursor, useCursor } from "./cursor";
-import { LINKS, MINUTE, REGIONS, clock, code, dollars, fullDay, percent, whole, type Daily, type LinkId, type Region } from "./data";
+import { BANDS, LINKS, MINUTE, REGIONS, band, clock, code, dollars, fullDay, percent, whole, type Daily, type LinkId, type Region } from "./data";
 import { At, Frame, Key, linear } from "./frame";
 import { PER_DAY, extent, heldAt, limitedBy, linkUse, type Link, type Model, type Network, type Span } from "./model";
-import { BANDS, band } from "./analysis";
 import { Panel, fillTo, path, priceScale, priceTick } from "./plot";
 
 interface Props {
