@@ -106,7 +106,18 @@ flowchart LR
 4. **Check.** If an error-level check fails, the run stops and the last good gold stays in place.
 5. **Publish.** The day's gold tables are rebuilt, and spike events are rebuilt across all days.
 6. **Record.** A JSON file under `runs/` holds the check results and the lineage of each output.
-7. **Export.** `nem export` writes the newest 28 days as JSON for the site.
+7. **Export.** `nem export` writes the newest 24 hours as `live.json` for the live page, then the newest
+   28 days as JSON for the analysis page.
+
+## The two pages
+
+| Page | Reads | For |
+| --- | --- | --- |
+| `live.html` | `live.json`, once a minute | Anyone: price, demand and fuel mix in each region now |
+| `index.html` | `index.json` and a file for each day | Analysts: four weeks of the market in detail |
+
+They share styles, axes and region and fuel definitions. The live page is meant to be the front page once
+deployed. See [ADR 0014](adr/0014-live-page.md).
 
 ## Gold tables
 
@@ -129,6 +140,7 @@ is mostly batteries charging.
 | A download is cut off | No sidecar is written, so the file is fetched again |
 | A file is damaged | The zip checksum or report footer check rejects it |
 | The same day is loaded twice | Identical output |
+| The load stops running | The live page keeps the last data, says how old it is and is marked "Delayed" |
 | Live files expire before being loaded | The daily archive, published about a day later, fills the gap |
 
 ## Security

@@ -1,11 +1,14 @@
 # nem-insights
 
-A data platform for Australia's National Electricity Market (NEM). It loads the five-minute price,
-demand and generation files that AEMO publishes, checks them, and shapes them into tables ready for
-a public dashboard.
+The price of electricity, the demand for it and where it is coming from, in each region of Australia's
+National Electricity Market (NEM). Built on the five-minute data AEMO publishes for free.
 
-> **Status:** the pipeline and the dashboards run locally on real AEMO data. The Azure deployment is
-> designed but not built.
+> **Status:** the pipeline and both pages run locally on real AEMO data. Nothing is hosted yet. The Azure
+> deployment is designed but not built.
+
+![The live page: a headline, then price, demand and generation by fuel in each region](docs/images/live.png)
+
+Behind the live page is a second one for analysts, covering four weeks.
 
 ![Price, demand, output by fuel and interconnector flow on one time axis](docs/images/market.png)
 
@@ -16,6 +19,11 @@ a public dashboard.
 _Source: AEMO, NEMWeb Dispatch, Rooftop PV and CDEII reports._
 
 ## What it shows
+
+**The live page** (`live.html`) compares the five regions now, and shows the last 24 hours of the one you
+choose. It checks for new data every minute, and always says how old its data is.
+
+**The analysis page** (`index.html`) covers four weeks:
 
 - **Market:** price, demand, output by fuel and interconnector flow for each region, on one timeline that
   zooms from four weeks to half a day.
@@ -36,7 +44,8 @@ flowchart LR
     silver --> checks{"Quality checks"}
     checks -->|pass| gold["Gold<br/>chart-ready tables"]
     checks -->|fail| hold["Keep the last<br/>good data"]
-    gold --> site["Dashboards"]
+    gold --> live["Live page<br/>24 hours"]
+    gold --> site["Analysis page<br/>28 days"]
 ```
 
 A Python job downloads each report once and keeps the original. It rebuilds the affected day from
@@ -64,8 +73,8 @@ nem show --date 2026-12-21
 nem run --date 2026-12-01 --to 2026-12-07      # backfill a week
 nem run --current                              # yesterday and today so far
 
-nem export                                     # newest 28 days, for the site
-cd site && npm ci && npm run dev               # then open the address it prints
+nem export                                     # the site's data: 24 hours live, 28 days for analysis
+cd site && npm ci && npm run dev               # then open /live.html at the address it prints
 ```
 
 An archived day takes about a minute, mostly half-hourly rooftop solar files fetched one second apart. The archive holds about a year and is published roughly a day

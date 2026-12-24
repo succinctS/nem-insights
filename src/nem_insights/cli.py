@@ -11,6 +11,7 @@ from pathlib import Path
 from . import pipeline
 from .config import DATA_DIR, nem_today
 from .export import export
+from .live import export_live
 from .nemweb import NemWebClient, NotPublishedError, ThrottledError
 from .quality import QualityError
 from .sql import connect
@@ -102,6 +103,8 @@ def main(argv: list[str] | None = None) -> int:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     args = _parser().parse_args(argv)
     if args.command == "export":
+        latest = export_live(args.data_dir, args.out)
+        print(f"exported the live page's data to {latest:%Y-%m-%d %H:%M} NEM time")
         days = export(args.data_dir, args.out, args.days)
         print(f"exported {days[0]} to {days[-1]} to {args.out}")
         return 0

@@ -16,3 +16,4 @@ To change a decision, add a new record that supersedes the old one.
 | [0009](0009-battery-model.md) | The battery calculator finds the best possible result with hindsight | Proposed |
 | [0010](0010-front-end.md) | React with charts drawn directly in SVG | Proposed |
 | [0011](0011-market-measures.md) | How the market measures are defined | Proposed |
+| [0014](0014-live-page.md) | A live page, fed by one small file | Proposed |

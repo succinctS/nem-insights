@@ -36,6 +36,8 @@ before GST. Usage figures are assumptions, to be replaced with measurements afte
   AUD 0.17 to 0.18.
 - **Storage reads.** Each run re-reads up to two days of five-minute files. Skipping days with nothing
   new would remove much of this line.
+- **Open live pages.** Each asks for new data once a minute, which is one storage read. A page left open
+  all month costs about AUD 0.03, so 100 of them would add about AUD 3.
 - **Custom domain.** Not included. See [ADR 0004](adr/0004-australia-east-hosting.md).
 
 A budget alert at AUD 15 should be deployed with the infrastructure.
