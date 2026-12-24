@@ -9,12 +9,12 @@ main { padding: 0 0 40px; }
 
 /* The first screen is a night view in both themes, so that a price that matters can glow. */
 .hero { color-scheme: dark; background: #0b0e10; color: #f1f4f5; }
-.hero .waiting { padding-block: 40px 60vh; }
+.hero .waiting { padding-block: 40px 100vh; }
 .stage { position: relative; overflow: hidden; }
 .stage > .wrap { position: relative; display: grid; grid-template-columns: minmax(340px, 5fr) minmax(0, 7fr); gap: 0 28px; align-items: center; }
 .globe { position: absolute; inset: 0; width: 100%; height: 100%; }
 /* Tall enough for a long headline, so that nothing moves as a replay changes it. */
-.words { min-height: 384px; align-self: center; z-index: 1; }
+.words { min-height: min(384px, 100vh - 80px); align-self: center; z-index: 1; }
 .words h1 { font-size: clamp(28px, 3.5vw, 50px); font-weight: 720; line-height: 1.08; letter-spacing: -0.022em; margin-block: 16px 18px; font-variant-numeric: proportional-nums; text-wrap: balance; }
 .story { font-size: 17px; line-height: 1.5; color: #c3ccd1; max-width: 46ch; font-variant-numeric: proportional-nums; }
 .status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: #c3ccd1; font-size: 15px; }
@@ -33,6 +33,7 @@ main { padding: 0 0 40px; }
 .glow { fill: none; stroke: var(--heat-5); stroke-width: 260; stroke-linejoin: round; opacity: 0; transition: opacity 0.35s; }
 .glow.hot { opacity: 0.2; }
 .chosen { fill: none; stroke: #f1f4f5; stroke-width: 18; stroke-linejoin: round; pointer-events: none; }
+.chosen.edge { stroke: #0b0e10; stroke-width: 42; }
 .arc { pointer-events: none; }
 .arc path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .arc .shade { stroke: #000; opacity: 0.34; }
@@ -45,10 +46,12 @@ main { padding: 0 0 40px; }
 .place b { font-size: clamp(20px, 4.7cqw, 36px); font-weight: 740; letter-spacing: -0.02em; font-variant-numeric: proportional-nums; }
 .place small { font-size: clamp(13px, 2.2cqw, 16px); }
 .TAS1 { transform: translate(0, -50%); justify-items: start; text-align: left; }
-.tag { position: absolute; transform: translate(-50%, -50%); font-size: 14px; font-weight: 600; color: #f1f4f5; white-space: nowrap; pointer-events: none; text-shadow: 0 0 4px #0b0e10, 0 0 4px #0b0e10; }
+/* The smallest state on the mainland gets smaller type. */
+.VIC1 b { font-size: clamp(18px, 3.8cqw, 29px); }
+.tag { position: absolute; transform: translate(-50%, -50%); font-size: 14px; font-weight: 600; line-height: 1.35; color: #f1f4f5; background: #0b0e10c4; padding: 0 5px; border-radius: 3px; white-space: nowrap; pointer-events: none; }
 .tag.start { transform: translate(0, -50%); }
 .tag.end { transform: translate(-100%, -50%); }
-.tag b { margin-left: 5px; color: #0e1113; background: #f2a600; padding: 0 5px; border-radius: 3px; text-shadow: none; font-size: 13px; }
+.tag b { margin: 0 -5px 0 6px; color: #0e1113; background: #f2a600; padding: 0 5px; border-radius: 0 3px 3px 0; font-size: 13px; display: inline-block; }
 .tag.closed { color: #a5b0b6; font-weight: 500; }
 
 .machine { position: relative; background: #101417; border-top: 1px solid #252b2f; padding-block: 10px 18px; }
@@ -86,22 +89,22 @@ main { padding: 0 0 40px; }
 .passing dd { font-size: 27px; font-weight: 680; line-height: 1.2; white-space: nowrap; }
 .moments { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border-top: 1px solid #252b2f; }
 .moments button { width: 100%; height: 100%; text-align: left; padding: 10px 14px 9px; display: grid; gap: 1px; align-content: start; border-left: 1px solid #252b2f; font-size: 14px; }
-.moments li:first-child button { border: 0; padding-left: 0; }
+.moments li:first-child button { border-left: 0; padding-left: 0; }
 .moments button:hover b, .moments button[aria-pressed="true"] b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
 .moments span, .moments time { color: #a5b0b6; }
 .moments b { font-size: 17px; font-weight: 650; font-variant-numeric: proportional-nums; }
 
-.live { padding-block: 22px 0; }
-.live h2 { font-size: 21px; margin: 0; }
-.live .panel { padding: 18px 20px; }
-.live .panel > header p { font-size: 14px; }
+.below { padding-block: 22px 0; }
+.below h2 { font-size: 21px; margin: 0; }
+.below .panel { padding: 18px 20px; }
+.below .panel > header p { font-size: 14px; }
 .now th, .now td { padding: 9px 0 9px 18px; vertical-align: middle; }
 .now thead th { padding-block: 0 7px; font-size: 13px; }
 .now th:first-child { padding-left: 12px; }
 .now tbody tr { cursor: pointer; }
 .now tbody tr:last-child > * { border: 0; }
-@media (hover: hover) { .now tbody tr:hover { background: light-dark(#f4f6f6, #1d2226); } }
-.now .on { background: light-dark(#eef1f2, #20262a); }
+@media (hover: hover) { .now tbody tr:hover { background: light-dark(#f8f9f9, #1d2226); } }
+.now .on { background: light-dark(#f3f5f6, #20262a); }
 .now button { font-size: 16px; font-weight: 600; min-height: 44px; text-align: left; }
 .now .on button { font-weight: 750; }
 .now .price { font-size: 21px; font-weight: 650; }
@@ -109,6 +112,7 @@ main { padding: 0 0 40px; }
 .now .price.dear { color: var(--dear); }
 .now td small { display: block; font-size: 13px; font-weight: 400; color: var(--soft); }
 .now .demand, .now .share { font-size: 16px; }
+.now .unit-mw { display: none; }
 .now .trend { width: 21%; }
 .now .fuels { width: 34%; }
 .now thead th:nth-child(3), .now thead th:nth-child(6), .now td.fuels { text-align: left; }
@@ -123,12 +127,14 @@ main { padding: 0 0 40px; }
 
 .detail { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 26px; }
 .live-chart svg { touch-action: pan-y; cursor: crosshair; user-select: none; }
+.live-chart .tick { font-size: 13px; }
 .live-chart .series { stroke-width: 1.8; }
 .live-chart .later { stroke-dasharray: 5 4; }
 .live-chart .cross { stroke-width: 1.5; }
 .live-chart .faint { opacity: 0.4; }
 .usual { fill: var(--soft); opacity: 0.17; }
-.ahead { fill: var(--ground); opacity: 0.55; }
+.forecast-area { fill: var(--ground); opacity: 0.55; }
+.halo { paint-order: stroke; stroke: var(--panel); stroke-width: 10px; }
 .reading { border-left: 1px solid var(--edge); padding-left: 22px; font-size: 15px; }
 .reading h3 { margin-bottom: 8px; font-size: 16px; }
 .reading h3 span { font-weight: 400; color: var(--soft); }
@@ -141,18 +147,30 @@ main { padding: 0 0 40px; }
 .reading tbody th div { display: flex; align-items: center; gap: 8px; }
 .reading i { width: 11px; height: 11px; flex: none; }
 .reading td:last-child, .reading th:last-child { width: 58px; }
-.live .terms { font-size: 15px; }
-.live .terms dd { max-width: 80ch; }
+.below .terms { font-size: 15px; }
+.below .terms dd { max-width: 80ch; }
 
 @media (max-width: 960px) {
   .detail { grid-template-columns: minmax(0, 1fr); }
   .reading { border: 0; padding: 0; }
-  .stage > .wrap { grid-template-columns: minmax(0, 1fr); }
-  .words { min-height: 250px; padding-top: 20px; }
-  .scene { max-width: 640px; margin-inline: auto; }
   .scale { margin-left: 0; }
   .moments { grid-auto-flow: row; grid-template-columns: repeat(3, 1fr); }
   .moments button { border-left: 0; padding-inline: 0 10px; border-bottom: 1px solid #252b2f; }
+}
+/* A small map has short names, and leaves demand to the table. */
+@container (max-width: 500px) {
+  .place { padding: 2px; }
+  .place .name { font-size: 0; }
+  .place .name::after { content: attr(data-code); font-size: 13px; }
+  .place small { display: none; }
+  .VIC1 { margin: 2px 0 0 10px; }
+  .tag { font-size: 13px; }
+}
+/* A phone on its side is short, so there the words stay beside the map. */
+@media (max-width: 760px), (max-width: 960px) and (orientation: portrait) {
+  .stage > .wrap { grid-template-columns: minmax(0, 1fr); }
+  .words { min-height: 250px; padding-top: 20px; }
+  .scene { max-width: 640px; margin-inline: auto; }
 }
 @media (max-width: 760px) {
   .words h1 { font-size: clamp(27px, 8vw, 36px); margin-block: 12px 10px; }
@@ -160,16 +178,10 @@ main { padding: 0 0 40px; }
   .words { min-height: 298px; }
   .passing { gap: 22px; }
   .passing dd { font-size: 21px; }
-  .place { padding: 2px; }
-  .place .name { font-size: 0; }
-  .place .name::after { content: attr(data-code); font-size: 13px; }
-  .place small { display: none; }
-  .VIC1 { margin: 4px 0 0 11px; }
-  .tag { font-size: 13px; }
   .replay { flex: 1; justify-content: center; }
   .moments { grid-template-columns: repeat(2, 1fr); }
-  .live { padding-top: 12px; }
-  .live .panel { padding: 16px 14px; }
+  .below { padding-top: 12px; }
+  .below .panel { padding: 16px 14px; }
   /* Each region becomes a small card: name and price, then demand and share, then the fuels. */
   .now, .now tbody { display: block; }
   .now thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -183,6 +195,7 @@ main { padding: 0 0 40px; }
   .now .demand { grid-area: 2 / 1; font-size: 14px; color: var(--soft); }
   .now .share { grid-area: 2 / 2; font-size: 14px; color: var(--soft); }
   .now .share::after { content: " renewable"; }
+  .now .unit-mw { display: inline; }
   .now .trend { grid-area: 2 / 3; width: 104px; }
   .now .fuels { grid-area: 3 / 1 / 4 / 4; margin-top: 6px; }
 }

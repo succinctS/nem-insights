@@ -162,7 +162,7 @@ function Board({ live, now, failed }: { live: Live; now: number; failed: boolean
           onRegion={choose}
         />
       </div>
-      <div className="wrap live">
+      <div className="wrap below">
         <Regions live={live} n={settled} region={region} onSelect={choose} />
         <section className="panel" aria-labelledby="detail">
           <header>
@@ -279,6 +279,7 @@ const Regions = memo(function Regions({ live, n, region, onSelect }: { live: Liv
                 </td>
                 <td className="demand">
                   {whole(s.demand[n]!)}
+                  <span className="unit-mw"> MW</span>
                   <Usual live={live} region={r} what="demand" n={n} />
                 </td>
                 <td className="share">{percent(renewable(s, m))}</td>

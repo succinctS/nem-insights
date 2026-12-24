@@ -5,7 +5,7 @@ import { LAST, ROOFTOP, SLOTS, endOf, snap, step, usual, type Live, type Output 
 import { extent } from "./model";
 import { YAxis, fillTo, path, priceScale, priceTick, useWidth } from "./plot";
 
-const LEFT = 48;
+const LEFT = 54;
 const RIGHT = 10;
 
 /** Linear on an ordinary day. A spike or a deep negative price switches to the compressed scale. */
@@ -71,8 +71,7 @@ export function ribbon(top: Float64Array, base: Float64Array, known: boolean[], 
  * word. A line drawn over the layers can be given to keep clear of. A thin layer goes unnamed.
  */
 export function fuelNames({ stack, known }: ReturnType<typeof layers>, x: (n: number) => number, y: (value: number) => number, line?: Float64Array) {
-  return stack.flatMap(({ name, base, top }) => {
-    const label = name === "Gas and other" ? "Gas" : name;
+  const fit = (label: string, base: Float64Array, top: Float64Array) => {
     const reach = Math.ceil((label.length * 7.2 + 8) / (x(1) - x(0)) / 2);
     let [spot, room, middle] = [-1, 0, 0];
     for (let n = reach; n < SLOTS - reach; n++) {
@@ -86,9 +85,18 @@ export function fuelNames({ stack, known }: ReturnType<typeof layers>, x: (n: nu
       const crossed = over > ceiling && under < floor;
       for (const [from, to] of crossed ? [[ceiling, under - 1] as const, [over + 1, floor] as const] : [[ceiling, floor] as const]) if (to - from > room) [spot, room, middle] = [n, to - from, (from + to) / 2];
     }
-    return room < 14 ? [] : [{ name, label, x: x(spot + 0.5), y: middle }];
+    return room < 13 ? null : { label, x: x(spot + 0.5), y: middle };
+  };
+  return stack.flatMap(({ name, base, top }) => {
+    for (const label of SHORTER[name] ?? [name]) {
+      const place = fit(label, base, top);
+      if (place) return [{ name, ...place }];
+    }
+    return [];
   });
 }
+/** What to call a fuel on a chart, longest first. */
+const SHORTER: Record<string, string[]> = { "Gas and other": ["Gas"], "Rooftop solar": ["Rooftop solar", "Rooftop"], "Black coal": ["Black coal", "Coal"], "Brown coal": ["Brown coal", "Coal"] };
 export const FuelNames = ({ names }: { names: ReturnType<typeof fuelNames> }) =>
   names.map((f) => (
     <text key={f.name} className="fuel-name" x={f.x} y={f.y} dy="0.35em" textAnchor="middle" fill={ON[f.name] ?? "#000"}>
@@ -159,6 +167,11 @@ export const LiveChart = memo(function LiveChart({ live, region, n, peek, onPeek
           <Tracks live={live} region={region} width={width} />
           {peek !== null && peek !== n && cursor(peek, "cross faint")}
           {cursor(n, "cross")}
+          {live.length > SLOTS && (
+            <text className="tick halo" x={(x(SLOTS) + width - RIGHT) / 2} y={(FUEL.top + FUEL.bottom) / 2} textAnchor="middle">
+              {width - RIGHT - x(SLOTS) > 230 ? "This forecast has no output by fuel" : "No forecast"}
+            </text>
+          )}
         </svg>
       )}
     </div>
@@ -220,7 +233,7 @@ const Tracks = memo(function Tracks({ live, region: name, width }: { live: Live;
           <rect x={LEFT} y={zero} width={right - LEFT} height={HEIGHT} />
         </clipPath>
       </defs>
-      {length > SLOTS && <rect className="ahead" x={now} y={PRICE.top} width={right - now} height={DEMAND.bottom - PRICE.top} />}
+      {length > SLOTS && <rect className="forecast-area" x={now} y={PRICE.top} width={right - now} height={DEMAND.bottom - PRICE.top} />}
       {(
         [
           [PRICE, `Price, $/MWh${compressed(low, high) ? " (compressed scale)" : ""}`],
@@ -285,14 +298,7 @@ const Tracks = memo(function Tracks({ live, region: name, width }: { live: Live;
       <path d={ribbon(new Float64Array(SLOTS), charging, known, x, f)} fill="var(--fuel-battery)" />
       <FuelNames names={fuelNames(output, x, f)} />
       <line className="zero" x1={LEFT} x2={right} y1={f(0)} y2={f(0)} />
-      {length > SLOTS && (
-        <>
-          <line className="now-line" x1={now} x2={now} y1={PRICE.top} y2={FUEL.bottom} />
-          <text className="tick" x={(now + right) / 2} y={(FUEL.top + FUEL.bottom) / 2} textAnchor="middle">
-            {right - now > 210 ? "This forecast has no output by fuel" : "No forecast"}
-          </text>
-        </>
-      )}
+      {length > SLOTS && <line className="now-line" x1={now} x2={now} y1={PRICE.top} y2={FUEL.bottom} />}
     </>
   );
 });

@@ -31,6 +31,7 @@ export function TimeMachine({ live, region, n, playing, moments, onTime, onPlay,
   const [over, setOver] = useState<number | null>(null);
   const [held, setHeld] = useState(false);
   const x = scaleLinear().domain([0, live.length]).range([LEFT, width - RIGHT]);
+  const room = width - RIGHT - x(SLOTS);
   const find = (event: PointerEvent<SVGSVGElement>) => snap(live, Math.floor(x.invert(event.clientX - event.currentTarget.getBoundingClientRect().left)));
   const key = (event: KeyboardEvent) => {
     if (event.key === " ") {
@@ -109,6 +110,11 @@ export function TimeMachine({ live, region, n, playing, moments, onTime, onPlay,
                     </text>
                   )}
                 </g>
+              )}
+              {n <= LAST && room > 80 && (
+                <text className="tick" x={x(SLOTS) + 10} y={STACK.top - 1}>
+                  {room > 210 ? `AEMO's forecast, issued ${clock(live.issued!)}` : "Forecast"}
+                </text>
               )}
               <Playhead x={x(n + 0.5)} width={width} text={clock(endOf(live, n))} />
             </svg>
@@ -212,16 +218,7 @@ const Track = memo(function Track({ live, region, width }: { live: Live; region:
           </g>
         );
       })}
-      {length > SLOTS && (
-        <>
-          <rect x={now} y={STRIPS} width={right - now} height={FOOT - STRIPS} fill="url(#later)" className="hatch" />
-          {right - now > 80 && (
-            <text className="tick" x={now + 10} y={STACK.top - 1}>
-              {right - now > 210 ? `AEMO's forecast, issued ${clock(live.issued!)}` : "Forecast"}
-            </text>
-          )}
-        </>
-      )}
+      {length > SLOTS && <rect x={now} y={STRIPS} width={right - now} height={FOOT - STRIPS} fill="url(#later)" className="hatch" />}
       <line className="now-line" x1={now} x2={now} y1={STACK.top - 6} y2={FOOT} />
       {ticks.map((t) => (
         <text key={t.n} className={t.midnight ? "tick day" : "tick"} x={Math.min(x(t.n), right)} y={HEIGHT - 5} textAnchor={x(t.n) > right - 24 ? "end" : "middle"}>

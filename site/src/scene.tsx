@@ -52,6 +52,7 @@ export function Scene({ live, n, region, onSelect }: { live: Live; n: number; re
           const b = band(live.regions[r].price[n]!);
           return <path key={r} className="land" d={OUTLINES[r]} transform="scale(.1)" style={{ fill: b < 0 ? "var(--panel)" : `var(--heat-${b})` }} onClick={() => onSelect(r)} />;
         })}
+        <path className="chosen edge" d={OUTLINES[region]} transform="scale(.1)" />
         <path className="chosen" d={OUTLINES[region]} transform="scale(.1)" />
         {trades.map((t) => (
           <Arc key={t.id} trade={t} points={ARCS[t.id]} />
@@ -232,8 +233,6 @@ export function Globe({ live, n, scene }: { live: Live; n: number; scene: RefObj
           const facing = (p[0] * dx + p[1] * dy + p[2] * dz) / Math.sqrt(a);
           ground[i + 3] = inside >= 0 ? Math.exp((Math.sqrt(1 - facing * facing) - 1) / 0.04) : -Math.exp((1 - size) / 0.012);
         }
-      canvas.width = columns;
-      canvas.height = rows;
       setCells({ columns, rows, ground });
     };
     const observer = new ResizeObserver(measure);
@@ -247,7 +246,8 @@ export function Globe({ live, n, scene }: { live: Live; n: number; scene: RefObj
   const time = Math.round(endOf(live, n) / (10 * MINUTE)) * 10 * MINUTE;
   useEffect(() => {
     if (!cells) return;
-    const context = ref.current!.getContext("2d")!;
+    const canvas = ref.current!;
+    const context = canvas.getContext("2d")!;
     const { columns, rows, ground } = cells;
     const image = context.createImageData(columns, rows);
     const [lon, lat] = sunAt(time).map((v) => (v * Math.PI) / 180) as [number, number];
@@ -269,6 +269,9 @@ export function Globe({ live, n, scene }: { live: Live; n: number; scene: RefObj
       image.data[i + 2] = 9 + land * (5 + 33 * day + 2 * dusk) + 104 * haze;
       image.data[i + 3] = 255;
     }
+    // A new size clears the canvas, so the old picture stays up until the new one is ready.
+    if (canvas.width !== columns) canvas.width = columns;
+    if (canvas.height !== rows) canvas.height = rows;
     context.putImageData(image, 0, 0);
   }, [cells, time]);
   return <canvas ref={ref} className="globe" aria-hidden="true" />;

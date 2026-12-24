@@ -44,14 +44,14 @@ LABELS = {
     "QLD1": (145.0, -24.2),
     "SA1": (135.6, -29.8),
     "TAS1": (149.2, -42.1),
-    "VIC1": (143.55, -37.05),
+    "VIC1": (143.05, -36.92),
 }
 # The two ends of each link. They are inside the regions they join, so a link shows which regions
 # trade. It is not a cable route.
 LINKS = {
     "NSW1-QLD1": ((151.0, -31.6), (150.3, -26.4)),
     "VIC1-NSW1": ((146.8, -36.8), (148.8, -33.9)),
-    "VIC1-SA1": ((141.2, -36.3), (138.9, -34.6)),
+    "VIC1-SA1": ((141.45, -35.45), (138.9, -34.6)),
     "NSW1-SA1": ((143.6, -33.0), (138.9, -32.4)),
     "TAS1-VIC1": ((146.7, -41.4), (146.2, -38.0)),
 }
