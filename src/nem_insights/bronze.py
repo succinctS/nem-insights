@@ -19,6 +19,8 @@ from pathlib import Path
 
 from .config import (
     FEEDS,
+    FORECAST_PREFIX,
+    FORECAST_URL,
     GENERATORS_URL,
     HALF_HOUR,
     HALF_HOURS_PER_DAY,
@@ -35,6 +37,8 @@ log = logging.getLogger(__name__)
 _INTERVAL = re.compile(r"_(\d{12})_")
 _ROOFTOP_CURRENT = re.compile(rf"/{ROOFTOP_PREFIX}_(\d{{14}})_\d+\.zip$", re.IGNORECASE)
 _ROOFTOP_ARCHIVE = re.compile(rf"/{ROOFTOP_PREFIX}_(\d{{8}})\.zip$", re.IGNORECASE)
+# Named after the first half hour it covers, then when it was issued.
+_FORECAST = re.compile(rf"/{FORECAST_PREFIX}_\d{{12}}_(\d{{14}})\.zip$", re.IGNORECASE)
 _GENERATORS = re.compile(r"/CO2EII_AVAILABLE_GENERATORS_\d{4}_\d+_(\d{14})\.CSV$", re.IGNORECASE)
 
 
@@ -122,6 +126,20 @@ class BronzeStore:
             raise NotPublishedError(f"no versioned generator list under {GENERATORS_URL}")
         url = max(versions)[1]
         return self.fetch(client, url, self.root / "generators" / url.rsplit("/", 1)[-1])
+
+    def land_forecast(self, client: NemWebClient) -> BronzeFile:
+        """Land AEMO's newest forecast."""
+        issues = [
+            (match.group(1), url)
+            for url in client.list_files(FORECAST_URL)
+            if (match := _FORECAST.search(url))
+        ]
+        if not issues:
+            raise NotPublishedError(f"no forecast under {FORECAST_URL}")
+        issued, url = max(issues)
+        day = datetime.strptime(issued[:8], "%Y%m%d").date()
+        folder = self.root / "predispatch_is" / day.isoformat()
+        return self.fetch(client, url, folder / url.rsplit("/", 1)[-1])
 
     def land_rooftop(self, client: NemWebClient, day: date) -> list[BronzeFile]:
         """Land a day of rooftop solar estimates and return the files that hold it.

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .config import SPIKE_THRESHOLD
 from .files import write_parquet
-from .sql import arrow, connect, silver_day
+from .sql import arrow, connect, silver_day, silver_forecast
 
 log = logging.getLogger(__name__)
 
@@ -159,6 +159,27 @@ where intervention = 0 and constraint_id not like 'F\\_%' escape '\\'
 group by region_id, start_time, constraint_id
 order by start_time, region_id, sum(abs(marginal_value)) desc, constraint_id
 """
+
+
+# When a forecast was made is the last part of its file's name.
+ISSUED = "strptime(regexp_extract(any_value(source_file), '_(\\d{14})', 1), '%Y%m%d%H%M%S')"
+
+
+def build_forecast(root: Path) -> dict[str, Path]:
+    """Replace the forecast tables: the same columns as the dispatch tables, and `issued_at`."""
+    outputs = {}
+    shapes = {
+        "forecast_region": REGION_INTERVAL,
+        "forecast_interconnector": INTERCONNECTOR_INTERVAL,
+    }
+    with silver_forecast(root) as connection:
+        connection.execute(f"create table issue as select {ISSUED} issued_at from dispatch_price")
+        for name, shape in shapes.items():
+            table = arrow(connection, f"select issued_at, shape.* from ({shape}) shape, issue")
+            outputs[name] = root / "gold" / name / "data.parquet"
+            write_parquet(outputs[name], table)
+            log.info("gold %s: %d rows", name, table.num_rows)
+    return outputs
 
 
 def build(root: Path, day: date) -> dict[str, Path]:

@@ -15,7 +15,7 @@ from . import __version__, gold, quality, silver
 from .bronze import BronzeStore
 from .files import write_atomic
 from .nemweb import NemWebClient
-from .sql import silver_day
+from .sql import silver_day, silver_forecast
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +30,8 @@ GOLD_INPUTS = {
     "price_spike_event": ["gold.region_interval"],
     "price_spike_constraint": ["gold.price_spike_event", "silver.dispatch_constraint"],
     "price_spike_station": ["gold.price_spike_event", "silver.unit_scada", "silver.generator"],
+    "forecast_region": ["silver.forecast_price", "silver.forecast_region"],
+    "forecast_interconnector": ["silver.forecast_interconnector"],
 }
 
 
@@ -53,9 +55,40 @@ def run_day(root: Path, client: NemWebClient | None, day: date, *, current: bool
     silver_outputs, inputs = silver.build(root, bronze, generators, rooftop, day)
     with silver_day(root, day) as connection:
         checks = quality.run(connection, day, complete=bronze.has_archive(day))
-    failures = [check for check in checks if not check.passed and check.severity == "error"]
-    gold_outputs = {} if failures else gold.build(root, day)
+    gold_outputs = {} if quality.failures(checks) else gold.build(root, day)
+    return _record(
+        root, root / "runs" / f"market_date={day}", {"market_date": day.isoformat()}, started,
+        checks, silver_outputs, inputs, gold_outputs,
+    )  # fmt: skip
 
+
+def run_forecast(root: Path, client: NemWebClient) -> dict:
+    """Load AEMO's newest forecast, in place of the one before it."""
+    started = datetime.now(UTC)
+    file = BronzeStore(root).land_forecast(client)
+    silver_outputs = silver.build_forecast(root, file)
+    with silver_forecast(root) as connection:
+        checks = quality.run_forecast(connection)
+    gold_outputs = {} if quality.failures(checks) else gold.build_forecast(root)
+    inputs = {name: [file] for name in silver_outputs}
+    return _record(
+        root, root / "runs" / "forecast", {"forecast": file.path.name}, started,
+        checks, silver_outputs, inputs, gold_outputs,
+    )  # fmt: skip
+
+
+def _record(
+    root: Path,
+    folder: Path,
+    subject: dict[str, str],
+    started: datetime,
+    checks: list[quality.Check],
+    silver_outputs: dict[str, Path],
+    inputs: dict[str, list],
+    gold_outputs: dict[str, Path],
+) -> dict:
+    """Write down what a run checked and built, then raise if it was not fit to publish."""
+    failures = quality.failures(checks)
     outputs = [
         _output(root, f"silver.{name}", path, [_source(root, file) for file in inputs[name]])
         for name, path in silver_outputs.items()
@@ -65,7 +98,7 @@ def run_day(root: Path, client: NemWebClient | None, day: date, *, current: bool
     ]
     record = {
         "run_id": str(uuid.uuid4()),
-        "market_date": day.isoformat(),
+        **subject,
         "status": "blocked" if failures else "published",
         "code_version": __version__,
         "started_at": started.isoformat(timespec="seconds"),
@@ -73,7 +106,7 @@ def run_day(root: Path, client: NemWebClient | None, day: date, *, current: bool
         "checks": quality.as_dicts(checks),
         "outputs": outputs,
     }
-    path = root / "runs" / f"market_date={day}" / f"{started:%Y%m%dT%H%M%S%f}.json"
+    path = folder / f"{started:%Y%m%dT%H%M%S%f}.json"
     write_atomic(path, json.dumps(record, indent=2).encode())
 
     for check in checks:
@@ -82,7 +115,8 @@ def run_day(root: Path, client: NemWebClient | None, day: date, *, current: bool
                         check.name, check.severity, check.observed, check.expected)  # fmt: skip
     if failures:
         names = "; ".join(check.name for check in failures)
-        raise quality.QualityError(f"{day}: gold not published. Failed: {names}. See {path}")
+        what = " ".join(subject.values())
+        raise quality.QualityError(f"{what}: gold not published. Failed: {names}. See {path}")
     return record
 
 

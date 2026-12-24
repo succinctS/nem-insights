@@ -31,6 +31,27 @@ def silver_day(root: Path, day: date) -> duckdb.DuckDBPyConnection:
     return connection
 
 
+def silver_forecast(root: Path) -> duckdb.DuckDBPyConnection:
+    """A connection with the newest forecast loaded under the names of the dispatch tables.
+
+    The two have the same columns, so the same SQL shapes both. AEMO marks a forecast made during an
+    intervention, but may give one run for it, so its lowest run sets the price.
+    """
+    connection = connect()
+    connection.execute(
+        """create table dispatch_price as
+           select * replace (0 as intervention) from read_parquet(?)
+           qualify intervention = min(intervention) over (partition by interval_end, region_id)""",
+        [str(root / "silver" / "forecast_price" / "data.parquet")],
+    )
+    for name in ("region", "interconnector"):
+        connection.execute(
+            f"create table dispatch_{name} as from read_parquet(?)",
+            [str(root / "silver" / f"forecast_{name}" / "data.parquet")],
+        )
+    return connection
+
+
 def arrow(
     connection: duckdb.DuckDBPyConnection, query: str, parameters: list | None = None
 ) -> pa.Table:

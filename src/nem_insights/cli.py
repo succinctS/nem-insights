@@ -6,6 +6,7 @@ import argparse
 import logging
 import sys
 from datetime import date, timedelta
+from functools import partial
 from pathlib import Path
 
 from . import pipeline
@@ -51,15 +52,21 @@ def _days(args: argparse.Namespace) -> list[date]:
 def _run(args: argparse.Namespace) -> int:
     failed = False
     with NemWebClient() as client:
-        for day in _days(args):
+        loads = {
+            str(day): partial(pipeline.run_day, args.data_dir, client, day, current=args.current)
+            for day in _days(args)
+        }
+        if args.current:
+            loads["forecast"] = partial(pipeline.run_forecast, args.data_dir, client)
+        for name, load in loads.items():
             try:
-                record = pipeline.run_day(args.data_dir, client, day, current=args.current)
+                record = load()
             except NotPublishedError as error:
-                print(f"{day}: not on NEMWeb: {error}", file=sys.stderr)
+                print(f"{name}: not on NEMWeb: {error}", file=sys.stderr)
                 failed = True
             except ThrottledError as error:
                 print(
-                    f"{day}: NEMWeb refused the request, try again later: {error}", file=sys.stderr
+                    f"{name}: NEMWeb refused the request, try again later: {error}", file=sys.stderr
                 )
                 return 1
             except QualityError as error:
@@ -67,7 +74,7 @@ def _run(args: argparse.Namespace) -> int:
                 failed = True
             else:
                 passed = sum(check["passed"] for check in record["checks"])
-                print(f"{day}: published, {passed} of {len(record['checks'])} checks passed")
+                print(f"{name}: published, {passed} of {len(record['checks'])} checks passed")
     return int(failed)
 
 

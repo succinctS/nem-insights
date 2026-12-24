@@ -61,6 +61,9 @@ ROOFTOP_CURRENT_URL = f"{BASE_URL}/REPORTS/CURRENT/ROOFTOP_PV/ACTUAL/"
 ROOFTOP_ARCHIVE_URL = f"{BASE_URL}/REPORTS/ARCHIVE/ROOFTOP_PV/ACTUAL/"
 HALF_HOUR = timedelta(minutes=30)
 HALF_HOURS_PER_DAY = 48
+# AEMO's half-hourly forecast to the end of a trading day, 4:00. A new one comes every half hour.
+FORECAST_URL = f"{BASE_URL}/REPORTS/CURRENT/PredispatchIS_Reports/"
+FORECAST_PREFIX = "PUBLIC_PREDISPATCHIS"
 
 # Frequency control services, by the column prefix AEMO uses in DISPATCH.PRICE.
 FCAS_MARKETS = tuple(f"{way}{speed}" for way in ("RAISE", "LOWER")

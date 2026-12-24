@@ -127,22 +127,35 @@ DISPATCH_TABLES = {
 }  # fmt: skip
 
 
-def _dispatch(files: list[BronzeFile], day: date) -> dict[str, pa.Table]:
-    found: dict[str, dict[tuple, dict]] = {name: {} for name in DISPATCH_TABLES}
+# AEMO's forecast has the same columns as dispatch, so the same readers and schemas serve both.
+FORECAST_TABLES = {
+    "forecast_price": ("PREDISPATCH.REGION_PRICES", "region_id", _price, PRICE),
+    "forecast_region": ("PREDISPATCH.REGION_SOLUTION", "region_id", _region, REGION),
+    "forecast_interconnector": (
+        "PREDISPATCH.INTERCONNECTOR_SOLN", "interconnector_id", _interconnector, INTERCONNECTOR,
+    ),
+}  # fmt: skip
+
+
+def _solutions(
+    files: list[BronzeFile], tables: dict, time: str, day: date | None = None
+) -> dict[str, pa.Table]:
+    """Read several tables from each report. `time` is the column that ends the interval."""
+    found: dict[str, dict[tuple, dict]] = {name: {} for name in tables}
     # Reports arrive sorted by name, which ends in AEMO's sequence number. A later file for
     # the same key is a correction, so it wins.
     for file, text in read_reports(files):
         report = mms.parse(text, file)
-        for name, (source, key, read, _) in DISPATCH_TABLES.items():
+        for name, (source, key, read, _) in tables.items():
             for row in report.get(source, []):
-                end = _timestamp(row["SETTLEMENTDATE"])
-                if market_date(end) != day or (values := read(row)) is None:
+                end = _timestamp(row[time])
+                if (day and market_date(end) != day) or (values := read(row)) is None:
                     continue
                 run = int(float(row["INTERVENTION"]))
                 found[name][end, values[key], run] = {
                     "interval_end": end, "intervention": run, "source_file": file, **values,
                 }  # fmt: skip
-    return {name: _table(found[name], spec[3]) for name, spec in DISPATCH_TABLES.items()}
+    return {name: _table(found[name], spec[3]) for name, spec in tables.items()}
 
 
 def _scada(files: list[BronzeFile], day: date) -> pa.Table:
@@ -200,7 +213,12 @@ def build(
     dispatch_files = bronze.files_for(DISPATCH_IS, day)
     scada_files = bronze.files_for(DISPATCH_SCADA, day)
     tables = {
-        **{name: (table, dispatch_files) for name, table in _dispatch(dispatch_files, day).items()},
+        **{
+            name: (table, dispatch_files)
+            for name, table in _solutions(
+                dispatch_files, DISPATCH_TABLES, "SETTLEMENTDATE", day
+            ).items()
+        },
         "unit_scada": (_scada(scada_files, day), scada_files),
         "rooftop_pv": (_rooftop(rooftop, day), rooftop),
         "generator": (_generators(generators), [generators]),
@@ -212,3 +230,13 @@ def build(
         outputs[name] = path
         log.info("silver %s %s: %d rows", name, day, table.num_rows)
     return outputs, {name: files for name, (_, files) in tables.items()}
+
+
+def build_forecast(root: Path, file: BronzeFile) -> dict[str, Path]:
+    """Replace the forecast tables. They hold the newest forecast only; bronze keeps them all."""
+    outputs = {}
+    for name, table in _solutions([file], FORECAST_TABLES, "DATETIME").items():
+        outputs[name] = root / "silver" / name / "data.parquet"
+        write_parquet(outputs[name], table)
+        log.info("silver %s: %d rows", name, table.num_rows)
+    return outputs
