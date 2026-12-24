@@ -13,6 +13,7 @@ ruff check . && ruff format --check .
 nem run --date 2026-12-21             # load one archived day into ./data
 nem show --date 2026-12-21
 nem rebuild --date 2026-12-21         # rebuild silver and gold from bronze, no download
+nem run --current                     # yesterday, today and AEMO's newest forecast
 nem export                            # JSON for the site, into site/public/data
 cd site && npm ci && npm run dev      # then /live.html, or / for the analysis; also: npm test, npm run build
 python tests/make_site_data.py 8 site/e2e/data && cd site && npm run e2e   # browser tests
@@ -46,4 +47,9 @@ python tests/make_site_data.py 8 site/e2e/data && cd site && npm run e2e   # bro
 - An interconnector's limits can meet (flow fixed) or both be zero (no flow). Neither is "export limit reached".
 - Spike reports state facts around an event. Never word them as the cause.
 - The live page repeats a late rooftop estimate and labels it. `live.json` keeps the gap (ADR 0014).
+- The whole live page shows one time, the step `n` in `livePage.tsx`: 288 five-minute steps, then half hours of
+  forecast. Every part must follow it.
+- A forecast is AEMO's. Say "AEMO expects", and draw it dashed or hatched (ADR 0015).
+- `site/src/geography.ts` is made by `site/scripts/make_map.py`. Do not edit it by hand.
+- `.hero` is dark in both themes, so theme tokens are declared on `:root, .hero`.
 - Tests build reports with `tests/fake_nemweb.py`. They must not reach the network.

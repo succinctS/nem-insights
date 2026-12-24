@@ -22,10 +22,11 @@ from .config import (
     market_date,
     price_cap,
 )
-from .export import ATTRIBUTION, _dump
+from .export import _dump
 from .sql import connect
 
 log = logging.getLogger(__name__)
+ATTRIBUTION = "Source: AEMO, NEMWeb Dispatch, Pre-dispatch, Rooftop PV and CDEII reports."
 USUAL_DAYS = 28
 FEWEST_USUAL_DAYS = 7
 # The range most values fall in: the middle eight in ten.

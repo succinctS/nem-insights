@@ -25,7 +25,7 @@ def test_live_window_crosses_midnight_and_ends_at_the_newest_interval(tmp_path, 
     assert export_live(tmp_path, tmp_path / "out") == datetime(2026, 12, 22, 1, 0)
     live = read(tmp_path / "out")
     assert live["latest"] == "2026-12-22T01:00:00"
-    assert "AEMO" in live["attribution"]
+    assert "AEMO" in live["attribution"] and "Pre-dispatch" in live["attribution"]
     assert live["regions"]["NSW1"]["price"] == [50.0] * 288
     assert live["regions"]["NSW1"]["demand"] == [1000] * 288
     assert live["regions"]["NSW1"]["fuel"]["Black coal"] == [4000] * 288

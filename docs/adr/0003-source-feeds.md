@@ -1,6 +1,6 @@
 # 0003: Which NEMWeb feeds to load
 
-Status: Accepted, 2026-12-23
+Status: Accepted, 2026-12-23. [0015](0015-forecast-and-usual-range.md) adds AEMO's forecast.
 
 ## Decision
 
