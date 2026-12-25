@@ -1,4 +1,5 @@
-:root {
+/* The live page's first screen is dark in both themes. It takes these again so that they resolve there. */
+:root, .hero {
   color-scheme: light dark;
   --ground: light-dark(#e9ebec, #0e1113);
   --panel: light-dark(#ffffff, #171b1e);
@@ -58,6 +59,10 @@ svg { display: block; }
 .top .wrap { display: flex; align-items: baseline; gap: 14px; padding-block: 13px; }
 .top h1 { font-size: 17px; font-weight: 700; white-space: nowrap; }
 .top p { color: #a5b0b6; }
+.top nav { margin-left: auto; display: flex; gap: 22px; }
+.top nav a { color: #c3ccd1; text-decoration: none; padding-block: 4px; font-size: 15px; white-space: nowrap; }
+.top nav a:hover { color: #fff; }
+.top nav a[aria-current] { color: #fff; font-weight: 600; box-shadow: 0 2px #f0557f; }
 .tabs { background: var(--panel); border-bottom: 1px solid var(--edge); }
 .tabs .wrap { display: flex; gap: 26px; overflow-x: auto; scrollbar-width: none; }
 .tabs a { color: var(--soft); text-decoration: none; padding: 12px 0 9px; border-bottom: 3px solid transparent; white-space: nowrap; font-weight: 500; }

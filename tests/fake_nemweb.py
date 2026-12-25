@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import zipfile
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 
 import httpx
@@ -12,6 +13,7 @@ from nem_insights.config import (
     DISPATCH_IS,
     DISPATCH_SCADA,
     FCAS_MARKETS,
+    FORECAST_PREFIX,
     INTERCONNECTORS,
     REGIONS,
     ROOFTOP_PREFIX,
@@ -88,6 +90,40 @@ def dispatch_report(
         *table("DISPATCH,CONSTRAINT", 5,
                [constraint_row(end, name, value) for name, value in constraints.items()]),
         *extra,
+    )  # fmt: skip
+
+
+def forecast_report(
+    ends: list[datetime],
+    prices: dict[str, float] | None = None,
+    intervention: int = 0,
+    links: dict[str, tuple] | None = None,
+    market: Callable[[datetime], tuple[dict[str, float], dict[str, dict]]] | None = None,
+) -> str:
+    """AEMO's half-hourly forecast. It names its columns as dispatch does, apart from the time.
+
+    `market` gives prices and region values that change from one half hour to the next.
+    """
+
+    def renamed(rows: list[dict]) -> list[dict]:
+        return [
+            {("DATETIME" if key == "SETTLEMENTDATE" else key): value for key, value in row.items()}
+            | {"INTERVENTION": intervention}
+            for row in rows
+        ]
+
+    links = links or {}
+    expected = {end: market(end) if market else (prices or {}, {}) for end in ends}
+    return mms(
+        *table("PREDISPATCH,REGION_PRICES", 2,
+               renamed([price_row(end, r, price.get(r, 80.0))
+                        for end, (price, _) in expected.items() for r in REGIONS])),
+        *table("PREDISPATCH,REGION_SOLUTION", 9,
+               renamed([region_row(end, r, **({"TOTALDEMAND": 1500} | regions.get(r, {})))
+                        for end, (_, regions) in expected.items() for r in REGIONS])),
+        *table("PREDISPATCH,INTERCONNECTOR_SOLN", 3,
+               renamed([link_row(end, name, *links.get(name, ()))
+                        for end in ends for name in INTERCONNECTORS])),
     )  # fmt: skip
 
 
@@ -181,6 +217,15 @@ class FakeNemWeb:
                 self.files[f"/REPORTS/CURRENT/{feed.directory}/{stem}.zip"] = zipped(
                     {f"{stem}.CSV": make(end)}
                 )
+
+    def publish_forecast(self, issued: datetime, report: str) -> str:
+        """A forecast is named after the first half hour it covers, then when it was issued."""
+        stem = (
+            f"{FORECAST_PREFIX}_{issued + timedelta(minutes=28):%Y%m%d%H%M}_{issued:%Y%m%d%H%M%S}"
+        )
+        content = zipped({f"{stem}.CSV": report})
+        self.files[f"/REPORTS/CURRENT/PredispatchIS_Reports/{stem}.zip"] = content
+        return f"{stem}.zip"
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path

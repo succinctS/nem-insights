@@ -33,6 +33,18 @@ export const FUELS = [
   { name: "Rooftop solar", colour: "var(--fuel-rooftop)", groups: ["Rooftop solar"] },
 ] as const;
 
+/** Price bands shared by the maps, the heat calendar and their keys. Red is dear, teal is below zero. */
+export const BANDS: [number, string, string][] = [
+  [-50, "Below −50", "--heat-0"],
+  [0, "−50 to 0", "--heat-1"],
+  [50, "0 to 50", "--heat-2"],
+  [100, "50 to 100", "--heat-3"],
+  [150, "100 to 150", "--heat-4"],
+  [300, "150 to 300", "--heat-5"],
+  [Infinity, "300 or more", "--heat-6"],
+];
+export const band = (price: number) => BANDS.findIndex(([below]) => price < below);
+
 type Values = (number | null)[];
 export interface Day {
   date: string;

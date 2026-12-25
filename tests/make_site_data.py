@@ -14,11 +14,19 @@ from pathlib import Path
 
 import fake_nemweb
 import httpx
-from fake_nemweb import DAY, FakeNemWeb, dispatch_report, intervals, scada_report
+from fake_nemweb import (
+    DAY,
+    FakeNemWeb,
+    dispatch_report,
+    forecast_report,
+    intervals,
+    scada_report,
+)
 
 from nem_insights import pipeline
 from nem_insights.config import REGIONS
 from nem_insights.export import export
+from nem_insights.live import export_live
 from nem_insights.nemweb import NemWebClient
 
 SIZE = {"NSW1": 7600, "QLD1": 6400, "SA1": 1500, "TAS1": 1100, "VIC1": 5200}
@@ -29,8 +37,11 @@ UNITS = {
 }
 
 
-def market(end: datetime, day: int) -> tuple[str, str]:
-    """A dispatch and a SCADA report for one interval: windy or calm days, solar and two peaks."""
+def market(end: datetime, day: int) -> tuple[dict, dict, dict, dict, dict]:
+    """One interval's prices, region values, flows, limits that bind, and output by unit.
+
+    Days are windy or calm, with solar in the middle and a peak on either side.
+    """
     hour = (end - timedelta(minutes=5)).hour + end.minute / 60
     sun = max(0.0, math.sin((hour - 6) / 12 * math.pi)) if 6 < hour < 18 else 0.0
     peak = math.exp(-(((hour - 18.5) / 1.8) ** 2)) + 0.5 * math.exp(-(((hour - 7.5) / 1.5) ** 2))
@@ -62,6 +73,11 @@ def market(end: datetime, day: int) -> tuple[str, str]:
     regions["VIC1"]["NETINTERCHANGE"], regions["NSW1"]["NETINTERCHANGE"] = flow, -flow
     links = {"VIC1-NSW1": (flow, 420.0, -300.0), "V-S-MNSP1": (0, 0, 0)}
     bound = {"V>>N_LINE_A": -30.0} if held else {}
+    return prices, regions, links, bound, output
+
+
+def reports(end: datetime, day: int) -> tuple[str, str]:
+    prices, regions, links, bound, output = market(end, day)
     return dispatch_report(end, prices, (), regions, links, bound), scada_report(end, output)
 
 
@@ -75,14 +91,21 @@ def main(days: int = 8, out: Path = Path("site/public/data")) -> None:
         root = Path(folder)
         for n in range(days):
             day = DAY - timedelta(days=days - 1 - n)
-            reports = {end: market(end, n) for end in intervals(day)}
+            made = {end: reports(end, n) for end in intervals(day)}
             web.publish_archive(
                 day,
-                {end: dispatch for end, (dispatch, _) in reports.items()},
-                {end: scada for end, (_, scada) in reports.items()},
+                {end: dispatch for end, (dispatch, _) in made.items()},
+                {end: scada for end, (_, scada) in made.items()},
             )
             web.publish_rooftop_current(datetime(day.year, day.month, day.day), 50)
             pipeline.run_day(root, client, day)
+        # The live page's day ends at midnight, and the forecast covers the 20 hours after it.
+        midnight = datetime(DAY.year, DAY.month, DAY.day) + timedelta(days=1)
+        ahead = [midnight + timedelta(minutes=30 * n) for n in range(1, 41)]
+        report = forecast_report(ahead, market=lambda end: market(end, days)[:2])
+        web.publish_forecast(midnight + timedelta(minutes=2), report)
+        pipeline.run_forecast(root, client)
+        export_live(root, out)
         export(root, out, days)
 
 

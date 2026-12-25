@@ -7,7 +7,7 @@ recorded and shown, but does not stop the load (ADR 0007).
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from datetime import date
+from datetime import date, timedelta
 
 import duckdb
 
@@ -167,6 +167,38 @@ def run(connection: duckdb.DuckDBPyConnection, day: date, complete: bool) -> lis
         f"{worst:.0f} MW", f"at most {MAX_INTERCHANGE_GAP:.0f} MW", error=False,
     )  # fmt: skip
     return checks
+
+
+def run_forecast(connection: duckdb.DuckDBPyConnection) -> list[Check]:
+    """Check AEMO's newest forecast. A page without a forecast is better than one with holes."""
+    first, last, steps, fewest = connection.execute(
+        """select min(interval_end), max(interval_end), count(distinct interval_end), min(n)
+           from (select interval_end, count(distinct region_id) filter (
+                   rrp is not null and total_demand_mw is not null) as n
+                 from dispatch_price join dispatch_region using (interval_end, region_id)
+                 group by interval_end)"""
+    ).fetchone()
+    expected = (last - first) // timedelta(minutes=30) + 1 if steps else 1
+    cap = max(price_cap(first.date()), price_cap(last.date())) if steps else 0.0
+    outside = connection.execute(
+        "select count(*) from dispatch_price where rrp < ? or rrp > ?", [MARKET_FLOOR_PRICE, cap]
+    ).fetchone()[0]
+    return [
+        Check("forecast: half hours", "error", steps == expected, str(steps), str(expected)),
+        Check(
+            "forecast: regions with a price and demand", "error", fewest == len(REGIONS),
+            str(fewest or 0), str(len(REGIONS)),
+        ),
+        Check(
+            f"forecast price within {MARKET_FLOOR_PRICE:.0f} and {cap:.0f} $/MWh", "error",
+            outside == 0, str(outside), "0",
+        ),
+    ]  # fmt: skip
+
+
+def failures(checks: list[Check]) -> list[Check]:
+    """The checks that stop publication."""
+    return [check for check in checks if not check.passed and check.severity == "error"]
 
 
 def as_dicts(checks: list[Check]) -> list[dict]:

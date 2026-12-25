@@ -72,6 +72,7 @@ flowchart LR
         dis["dispatch_is<br/>price, region, network"]
         scada["dispatch_scada<br/>output by unit"]
         roof["rooftop_pv<br/>half-hourly estimate"]
+        pre["predispatch_is<br/>AEMO's forecast"]
         gens["generators<br/>unit to fuel"]
     end
     subgraph silver["Silver: typed, no duplicates"]
@@ -82,6 +83,7 @@ flowchart LR
         unit["unit_scada"]
         rooftop["rooftop_pv"]
         generator["generator"]
+        ahead["forecast_price, _region<br/>_interconnector"]
     end
     checks{"Quality<br/>checks"}
     subgraph gold["Gold: ready for charts"]
@@ -91,29 +93,46 @@ flowchart LR
         network["interconnector_interval<br/>constraint_day, fcas_day"]
         battery["battery_day"]
         spike["price_spike_event<br/>_station, _constraint"]
+        forecast["forecast_region<br/>_interconnector"]
     end
     dis --> price & region & link & constraint
     scada --> unit
     roof --> rooftop
     gens --> generator
-    price & region & link & constraint & unit & rooftop & generator --> checks
+    pre --> ahead
+    price & region & link & constraint & unit & rooftop & generator & ahead --> checks
     checks -->|"price, region"| ri
     checks -->|"unit, rooftop, generator"| fuel
     checks -->|"price, link, constraint"| network
     checks -->|"unit, generator"| battery
+    checks -->|"forecast"| forecast
     ri --> day & spike & battery
 ```
 
-1. **Fetch.** The live run lists NEMWeb's current directories and downloads what is new. A backfill
-   downloads one archive per day. Timeouts, 429 and server errors are retried with growing, random
-   waits, five attempts in all.
+1. **Fetch.** The live run lists NEMWeb's current directories and downloads what is new, then AEMO's newest
+   forecast. A backfill downloads one archive per day. Timeouts, 429 and server errors are retried with
+   growing, random waits, five attempts in all.
 2. **Land.** Each file is stored unchanged with its URL, hash and fetch time.
 3. **Refine.** The day's silver tables are rebuilt from bronze. `nem rebuild` starts here, with no download.
 4. **Check.** If an error-level check fails, the run stops and the last good gold stays in place.
 5. **Publish.** The day's gold tables are rebuilt, and spike events are rebuilt across all days.
 6. **Record.** A JSON file under `runs/` holds the check results and the lineage of each output.
-7. **Export.** `nem export` writes the newest 28 days as JSON for the site, with the run records, so a
-   visitor can trace any table to AEMO's files.
+7. **Export.** `nem export` writes `live.json` for the live page: the newest 24 hours, the forecast and what is
+   usual at each time of day. Then it writes the newest 28 days as JSON for the analysis page, with the run
+   records, so a visitor can trace any table to AEMO's files.
+
+The scheduled job will run `nem run --current`, then `nem export` even if the first reported a failure, and
+then pass that failure on. One late feed then raises an alert without holding back the rest.
+
+## The two pages
+
+| Page | Reads | For |
+| --- | --- | --- |
+| `live.html` | `live.json`, once a minute | Anyone: price, demand and fuel mix in each region, now and through the day |
+| `index.html` | `index.json` and a file for each day | Analysts: four weeks of the market in detail |
+
+They share styles, axes and region and fuel definitions, and link to each other. The live page is meant to be
+the front page once deployed. See [ADR 0014](adr/0014-live-page.md).
 
 ## Gold tables
 
@@ -129,6 +148,8 @@ flowchart LR
 | `price_spike_event` | Event: start, end, peak and average price | Price spikes |
 | `price_spike_station` | Event and station that moved 50 MW or more in the hour before | Price spikes |
 | `price_spike_constraint` | Event and constraint that was binding | Price spikes |
+| `forecast_region` | Region and half hour of the newest forecast: price, demand | Live page |
+| `forecast_interconnector` | Link and half hour of the newest forecast: flow, limits | Live page |
 
 Positive `net_interchange_mw` means the region is exporting. `consumption_mw` is zero or negative and
 is mostly batteries charging.
@@ -142,6 +163,8 @@ is mostly batteries charging.
 | A download is cut off | No sidecar is written, so the file is fetched again |
 | A file is damaged | The zip checksum or report footer check rejects it |
 | The same day is loaded twice | Identical output |
+| AEMO's forecast is missing or fails a check | The last good one is used until its hours run out. Live prices are not held back |
+| The load stops running | The live page keeps the last data, says how old it is and is marked "Delayed" |
 | Live files expire before being loaded | The daily archive, published about a day later, fills the gap |
 | AEMO renames or drops a column | The load fails by name, and the weekly feed check shows it |
 
