@@ -1,7 +1,7 @@
 // Everything that runs the site, all in Australia East. This part costs money (docs/cost-estimate.md).
 // GitHub deploys it when the owner starts the Deploy workflow. Run setup.bicep first, once.
 
-@description('Name of the storage account. The public address starts with it. Nobody else in Azure may have it.')
+@description('Name of the storage account, unused anywhere else in Azure. The public address starts with it.')
 @minLength(3)
 @maxLength(24)
 param siteName string
