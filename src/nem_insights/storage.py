@@ -93,7 +93,7 @@ class Storage:
 
     def publish(self, folder: Path) -> None:
         """Make the site match a folder, sending only what changed."""
-        there = {blob.name: vars(blob.content_settings) for blob in self._site.list_blobs()}
+        there = {blob.name: _served(blob.content_settings) for blob in self._site.list_blobs()}
         files = (path for path in folder.rglob("*") if path.is_file())
         names = sorted((path.relative_to(folder).as_posix() for path in files), key=_turn)
         sent = 0
@@ -112,7 +112,7 @@ class Storage:
                 else "no-cache",
                 content_md5=bytearray(hashlib.md5(content, usedforsecurity=False).digest()),
             )
-            if there.get(name) != vars(settings):
+            if there.get(name) != _served(settings):
                 self._site.upload_blob(name, content, overwrite=True, content_settings=settings)
                 sent += 1
         # Days that are no longer shown. Old assets stay, for pages that are still open.
@@ -120,6 +120,16 @@ class Storage:
             if name.startswith("data/"):
                 self._site.delete_blob(name)
         log.info("sent %d of %d site files", sent, len(names))
+
+
+def _served(settings: ContentSettings) -> tuple:
+    """What a visitor gets. A file is sent again only if this differs from what is on the site."""
+    return (
+        settings.content_type,
+        settings.content_encoding or None,
+        settings.cache_control,
+        settings.content_md5,
+    )
 
 
 def _turn(name: str) -> tuple[bool, bool, str]:

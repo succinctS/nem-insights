@@ -4,8 +4,8 @@ nem-insights turns the files AEMO publishes every five minutes into a public das
 National Electricity Market. This page shows how the parts fit together. The reasons are in the
 [decision records](adr/README.md).
 
-**Built so far:** ingestion, the three data layers, quality checks, run records and the website, all
-running on a local machine. **Designed but not built:** the Azure infrastructure and the schedule.
+Everything here is built, and runs on a local machine. The Azure parts are written and rehearsed against
+stand-ins, but **nothing is deployed yet**. The [deployment guide](deployment.md) has the steps.
 
 ## System context
 
@@ -26,8 +26,7 @@ flowchart TB
 
 ## Containers
 
-Everything inside the boundary runs in Azure Australia East once deployed. Dashed parts are not
-built yet.
+Everything inside the boundary runs in Azure Australia East once deployed.
 
 ```mermaid
 flowchart TB
@@ -39,30 +38,32 @@ flowchart TB
         export["<b>Site data</b><br/>[JSON files]<br/>Compact extracts of gold"]
         job["<b>Pipeline job</b><br/>[Python, DuckDB]<br/>Fetches, checks and transforms"]
         lake["<b>Data layers</b><br/>[Parquet and raw files]<br/>Bronze, silver, gold, run records"]
-        monitor["<b>Monitoring</b><br/>[Application Insights]<br/>Logs and alerts"]
+        monitor["<b>Monitoring</b><br/>[Log Analytics]<br/>Logs and one alert"]
     end
+    owner["<b>Owner</b><br/>[Person]"]
     visitor -->|"HTTPS"| site
     site -->|"Reads"| export
     job -->|"Downloads reports, HTTPS"| aemo
     job -->|"Reads and writes"| lake
     job -->|"Publishes"| export
-    job -->|"Sends logs"| monitor
+    job -->|"Writes messages"| monitor
+    monitor -->|"Emails when prices are old"| owner
     classDef person fill:#08427b,stroke:#052e56,color:#fff
     classDef built fill:#1168bd,stroke:#0b4884,color:#fff
-    classDef planned fill:#dbeafe,stroke:#1168bd,color:#0b4884,stroke-dasharray:5 4
     classDef external fill:#6b7280,stroke:#4b5563,color:#fff
-    class visitor person
+    class visitor,owner person
     class aemo external
-    class job,lake,site,export built
-    class monitor planned
+    class job,lake,site,export,monitor built
 ```
 
-| Container | Azure service | Status |
+| Container | In Azure | On a laptop |
 | --- | --- | --- |
-| Pipeline job | Container Apps job, every 15 minutes and once a day | Runs locally |
-| Data layers | Storage account, locally redundant | Local folder |
-| Site data and dashboard site | Static website on the same storage account | Built, runs locally |
-| Monitoring | Application Insights and Log Analytics | Not built |
+| Pipeline job | Container Apps job, every five minutes: `nem job` | `nem run --current`, then `nem export` |
+| Data layers | Private container `lake` in a storage account, locally redundant | `data/` |
+| Site data and dashboard site | Static website of the same storage account | `npm run dev` in `site/` |
+| Monitoring | Log Analytics, a log alert and a budget | Messages in the terminal |
+
+The reasons are in [ADR 0004](adr/0004-australia-east-hosting.md) and [ADR 0016](adr/0016-azure-deployment.md).
 
 ## How data flows
 
@@ -121,8 +122,19 @@ flowchart LR
    usual at each time of day. Then it writes the newest 28 days as JSON for the analysis page, with the run
    records, so a visitor can trace any table to AEMO's files.
 
-The scheduled job will run `nem run --current`, then `nem export` even if the first reported a failure, and
-then pass that failure on. One late feed then raises an alert without holding back the rest.
+## A run in Azure
+
+A container starts with an empty disk, so `nem job` puts these steps around the ones above:
+
+1. **Restore.** Fetch `state.tar` from the lake. It holds the tables for the 29 days in use, the newest run
+   records, and the five-minute files of days that have no archive yet.
+2. **Load.** Yesterday, today and the forecast, then any finished day whose archive has come. A failure in one is
+   written down and does not hold back the others. A finished day is copied to the lake, for good.
+3. **Save.** Replace `state.tar`, but only if no other run has replaced it since step 1.
+4. **Publish.** Export both pages' data, and send the files that differ.
+
+No download starts after three minutes, so a run ends before the next one starts. What is left is loaded by the
+runs after it. The first load takes many turns, and the site appears when it has every day.
 
 ## The two pages
 
@@ -131,8 +143,8 @@ then pass that failure on. One late feed then raises an alert without holding ba
 | `live.html` | `live.json`, once a minute | Anyone: price, demand and fuel mix in each region, now and through the day |
 | `index.html` | `index.json` and a file for each day | Analysts: four weeks of the market in detail |
 
-They share styles, axes and region and fuel definitions, and link to each other. The live page is meant to be
-the front page once deployed. See [ADR 0014](adr/0014-live-page.md).
+They share styles, axes and region and fuel definitions, and link to each other. In Azure the live page is the
+front page. See [ADR 0014](adr/0014-live-page.md).
 
 ## Gold tables
 
@@ -164,18 +176,24 @@ is mostly batteries charging.
 | A file is damaged | The zip checksum or report footer check rejects it |
 | The same day is loaded twice | Identical output |
 | AEMO's forecast is missing or fails a check | The last good one is used until its hours run out. Live prices are not held back |
-| The load stops running | The live page keeps the last data, says how old it is and is marked "Delayed" |
+| The load stops running | The live page keeps the last data, says how old it is and is marked "Delayed". After an hour the owner gets an email |
+| Two runs overlap | The second to finish finds the saved data changed, and stops without publishing |
+| A run is cut off before it saves | The next run starts from the same place |
+| The saved data is lost or damaged | Delete it. The next runs load four weeks again, and the site stays as it is meanwhile |
 | Live files expire before being loaded | The daily archive, published about a day later, fills the gap |
 | AEMO renames or drops a column | The load fails by name, and the weekly feed check shows it |
 
 ## Security
 
 - Data is public, and the site is read-only with no login or visitor data.
-- The job will use a managed identity limited to the storage account. There are no secrets.
 - The site loads nothing from other hosts, including its font.
-- Only the static website container will be public. The data layers stay private.
+- There are no secrets. The job has a managed identity that can use this resource group's storage and nothing
+  else. GitHub's can change this resource group, cannot give anyone access, and works only from `main`.
+- The storage account takes no keys. Only the static website is public. The data layers are private.
+- The container runs as an ordinary user. Its image is public and holds only code.
 
 ## Not covered yet
 
-- One writer is assumed, so the schedule must not start a run while one is active.
-- The storage code writes to a local folder. An Azure adapter is needed before deployment.
+- Azure has not checked the templates. The [preview](deployment.md#3-look-before-you-create) is its first chance.
+- NEMWeb has not been asked for files from an Azure address, and may limit those differently.
+- Nothing counts visitors.

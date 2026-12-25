@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -210,7 +211,10 @@ def main(image: str) -> None:
             print(*log.splitlines()[-12:], sep="\n")
             print(f"{run}: {time.monotonic() - began:.0f} s, {len(web.requests)} requests\n")
             assert code == 0 and "site published" in log, "the site was not published"
+        # Nothing was new to the second run. Azure charges for each file fetched or sent.
         assert not [path for path in web.requests if "CURRENT/Dispatch" in path and ".zip" in path]
+        sent = int(re.search(r"sent (\d+) of", log)[1])
+        assert sent <= 2, f"{sent} files were sent again, though nothing was new"
 
         page = httpx.get(azure.site)
         assert page.status_code == 200 and "NEM live" in page.text

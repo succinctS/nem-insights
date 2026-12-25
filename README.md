@@ -3,8 +3,8 @@
 The price of electricity, the demand for it and where it is coming from, in each region of Australia's
 National Electricity Market (NEM). Built on the five-minute data AEMO publishes for free.
 
-> **Status:** the pipeline and both pages run locally on real AEMO data. Nothing is hosted yet. The Azure
-> deployment is designed but not built.
+> **Status:** the pipeline and both pages run locally on real AEMO data. Nothing is hosted yet. The
+> [Azure deployment](docs/deployment.md) is written and rehearsed, and waits for the owner's go-ahead.
 
 ![The live page: a headline, a map of the five regions coloured by price with the power moving between them, and a slider through the last 24 hours and AEMO's forecast](docs/images/live.png)
 
@@ -75,9 +75,10 @@ published. Each run records which source files led to which output, by hash.
 
 There is no database server. DuckDB runs the SQL inside the job, over Parquet files. This suits a
 workload with one writer and keeps the estimated Azure cost at
-[about AUD 5 a month](docs/cost-estimate.md).
+[about AUD 1.50 a month](docs/cost-estimate.md).
 
 - [Architecture](docs/architecture.md), with C4 context and container diagrams
+- [Putting it online](docs/deployment.md), step by step
 - [Decision records](docs/adr/README.md)
 - [Cost estimate](docs/cost-estimate.md)
 
@@ -102,6 +103,14 @@ cd site && npm ci && npm run dev               # then open /live.html at the add
 
 To see the site without a download, run `python tests/make_site_data.py` instead of loading days. It fills
 the site with an invented market.
+
+In Azure one command, `nem job`, does all of this every five minutes. With Docker, you can watch the container do
+it on a laptop, against stand-ins for Azure and AEMO:
+
+```bash
+docker build --tag nem-insights .
+python tests/rehearse_azure.py nem-insights
+```
 
 An archived day takes about a minute, mostly half-hourly rooftop solar files fetched one second apart. The archive holds about a year and is published roughly a day
 after each day ends. The first `--current` run takes 10 to 20 minutes, because it fetches hundreds of
