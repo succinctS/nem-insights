@@ -7,6 +7,8 @@ import logging
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+import duckdb
+
 from .config import (
     INTERCONNECTORS,
     INTERVALS_PER_DAY,
@@ -16,6 +18,7 @@ from .config import (
     price_cap,
 )
 from .files import write_atomic
+from .pipeline import newest_record, run_folder
 from .sql import connect
 
 log = logging.getLogger(__name__)
@@ -40,7 +43,7 @@ def _slot(day: date, end: datetime, minutes: int) -> int:
     return int((end - midnight).total_seconds()) // (60 * minutes) - 1
 
 
-def _day(gold: Path, day: date) -> dict:
+def _day(connection: duckdb.DuckDBPyConnection, gold: Path, day: date) -> dict:
     """Price, demand and net flow every five minutes, and half-hourly average output by fuel.
 
     Arrays start at the interval ending 00:05 (or 00:30). A null means no data.
@@ -54,37 +57,36 @@ def _day(gold: Path, day: date) -> dict:
         r: {name: [None] * 48 for name in WEATHER} for r in REGIONS
     }
     partition = f"market_date={day}"
-    with connect() as connection:
-        rows = connection.execute(
-            """select interval_end, region_id, rrp, total_demand_mw, net_interchange_mw
-               from read_parquet(?)""",
-            [str(gold / "region_interval" / partition / "data.parquet")],
-        ).fetchall()
-        for end, region, rrp, megawatts, exported in rows:
-            slot = _slot(day, end, 5)
-            price[region][slot] = round(rrp, 2)
-            demand[region][slot] = round(megawatts)
-            flow[region][slot] = None if exported is None else round(exported)
-        averages = ", ".join(f"avg({column})" for column in WEATHER.values())
-        rows = connection.execute(
-            f"""select {HALF_HOUR_END}, region_id, {averages}
-               from read_parquet(?) group by all""",
-            [str(gold / "region_interval" / partition / "data.parquet")],
-        ).fetchall()
-        for end, region, *values in rows:
-            for name, value in zip(WEATHER, values, strict=True):
-                weather[region][name][_slot(day, end, 30)] = None if value is None else round(value)
-        rows = connection.execute(
-            f"""select {HALF_HOUR_END} as half_hour, region_id, fuel_group,
-                      avg(generation_mw), avg(consumption_mw)
-               from read_parquet(?) group by all""",
-            [str(gold / "fuel_mix_interval" / partition / "data.parquet")],
-        ).fetchall()
-        for end, region, group, generated, consumed in rows:
-            slot = _slot(day, end, 30)
-            fuel[region].setdefault(group, [None] * 48)[slot] = round(generated, 1)
-            if group == "Battery":
-                charging[region][slot] = round(consumed, 1)
+    rows = connection.execute(
+        """select interval_end, region_id, rrp, total_demand_mw, net_interchange_mw
+           from read_parquet(?)""",
+        [str(gold / "region_interval" / partition / "data.parquet")],
+    ).fetchall()
+    for end, region, rrp, megawatts, exported in rows:
+        slot = _slot(day, end, 5)
+        price[region][slot] = round(rrp, 2)
+        demand[region][slot] = round(megawatts)
+        flow[region][slot] = None if exported is None else round(exported)
+    averages = ", ".join(f"avg({column})" for column in WEATHER.values())
+    rows = connection.execute(
+        f"""select {HALF_HOUR_END}, region_id, {averages}
+           from read_parquet(?) group by all""",
+        [str(gold / "region_interval" / partition / "data.parquet")],
+    ).fetchall()
+    for end, region, *values in rows:
+        for name, value in zip(WEATHER, values, strict=True):
+            weather[region][name][_slot(day, end, 30)] = None if value is None else round(value)
+    rows = connection.execute(
+        f"""select {HALF_HOUR_END} as half_hour, region_id, fuel_group,
+                  avg(generation_mw), avg(consumption_mw)
+           from read_parquet(?) group by all""",
+        [str(gold / "fuel_mix_interval" / partition / "data.parquet")],
+    ).fetchall()
+    for end, region, group, generated, consumed in rows:
+        slot = _slot(day, end, 30)
+        fuel[region].setdefault(group, [None] * 48)[slot] = round(generated, 1)
+        if group == "Battery":
+            charging[region][slot] = round(consumed, 1)
     return {
         "date": day.isoformat(), "price": price, "demand": demand, "flow": flow,
         "fuel": {region: dict(sorted(groups.items())) for region, groups in fuel.items()},
@@ -92,7 +94,7 @@ def _day(gold: Path, day: date) -> dict:
     }  # fmt: skip
 
 
-def _network(gold: Path, day: date) -> dict:
+def _network(connection: duckdb.DuckDBPyConnection, gold: Path, day: date) -> dict:
     """Each interconnector's flow and limits every five minutes, and what held it.
 
     `held` lists runs of intervals at a limit as [first, count, kind, constraint].
@@ -102,13 +104,12 @@ def _network(gold: Path, day: date) -> dict:
         | {"held": []}
         for link in INTERCONNECTORS
     }
-    with connect() as connection:
-        rows = connection.execute(
-            """select interval_end, interconnector_id, flow_mw, export_limit_mw, import_limit_mw,
-                      at_limit, limited_by
-               from read_parquet(?) order by interconnector_id, interval_end""",
-            [str(gold / "interconnector_interval" / f"market_date={day}" / "data.parquet")],
-        ).fetchall()
+    rows = connection.execute(
+        """select interval_end, interconnector_id, flow_mw, export_limit_mw, import_limit_mw,
+                  at_limit, limited_by
+           from read_parquet(?) order by interconnector_id, interval_end""",
+        [str(gold / "interconnector_interval" / f"market_date={day}" / "data.parquet")],
+    ).fetchall()
     for end, link, *values, kind, constraint in rows:
         slot = _slot(day, end, 5)
         for name, value in zip(("flow", "export", "import"), values, strict=True):
@@ -123,33 +124,32 @@ def _network(gold: Path, day: date) -> dict:
     return {"date": day.isoformat(), "links": links}
 
 
-def _daily(gold: Path, days: list[date]) -> dict:
+def _daily(connection: duckdb.DuckDBPyConnection, gold: Path, days: list[date]) -> dict:
     """Daily results that need no finer detail: frequency prices, constraints and batteries."""
     paths = {
         name: [str(gold / name / f"market_date={day}" / "data.parquet") for day in days]
         for name in ("fcas_day", "constraint_day", "battery_day")
     }
-    with connect() as connection:
-        fcas = connection.execute(
-            """select market_date::varchar, region_id, replace(market, '_rrp', ''), avg_price,
-                      round(max_price, 2)
-               from read_parquet(?, hive_partitioning = true) order by all""",
-            [paths["fcas_day"]],
-        ).fetchall()
-        constraints = connection.execute(
-            """select market_date::varchar, constraint_id, intervals, avg_marginal_value
-               from read_parquet(?, hive_partitioning = true)
-               qualify row_number() over (partition by market_date
-                                          order by intervals desc, constraint_id) <= 40
-               order by market_date, intervals desc, constraint_id""",
-            [paths["constraint_day"]],
-        ).fetchall()
-        batteries = connection.execute(
-            """select station_name, region_id, market_date::varchar, round(sold_mwh, 1),
-                      round(bought_mwh, 1), round(sales), round(purchases), peak_mw
-               from read_parquet(?, hive_partitioning = true) order by all""",
-            [paths["battery_day"]],
-        ).fetchall()
+    fcas = connection.execute(
+        """select market_date::varchar, region_id, replace(market, '_rrp', ''), avg_price,
+                  round(max_price, 2)
+           from read_parquet(?, hive_partitioning = true) order by all""",
+        [paths["fcas_day"]],
+    ).fetchall()
+    constraints = connection.execute(
+        """select market_date::varchar, constraint_id, intervals, avg_marginal_value
+           from read_parquet(?, hive_partitioning = true)
+           qualify row_number() over (partition by market_date
+                                      order by intervals desc, constraint_id) <= 40
+           order by market_date, intervals desc, constraint_id""",
+        [paths["constraint_day"]],
+    ).fetchall()
+    batteries = connection.execute(
+        """select station_name, region_id, market_date::varchar, round(sold_mwh, 1),
+                  round(bought_mwh, 1), round(sales), round(purchases), peak_mw
+           from read_parquet(?, hive_partitioning = true) order by all""",
+        [paths["battery_day"]],
+    ).fetchall()
     stations: dict[tuple, dict] = {}
     for name, region, day, *values in batteries:
         station = stations.setdefault((name, region), {"name": name, "region": region, "days": {}})
@@ -157,20 +157,19 @@ def _daily(gold: Path, days: list[date]) -> dict:
     return {"fcas": fcas, "constraints": constraints, "batteries": list(stations.values())}
 
 
-def _spikes(gold: Path, days: list[date]) -> list[dict]:
+def _spikes(connection: duckdb.DuckDBPyConnection, gold: Path, days: list[date]) -> list[dict]:
     """Spike events, with the stations that moved and the constraints that bound."""
     files = [
         str(gold / name / "data.parquet")
         for name in ("price_spike_event", "price_spike_station", "price_spike_constraint")
     ]
-    with connect() as connection:
-        events = connection.execute(
-            """select region_id, start_time, end_time, duration_minutes, peak_rrp, avg_rrp
-               from read_parquet(?) where end_time > ? and start_time < ? order by start_time""",
-            [files[0], days[0], days[-1] + timedelta(days=1)],
-        ).fetchall()
-        stations = connection.execute("from read_parquet(?)", [files[1]]).fetchall()
-        constraints = connection.execute("from read_parquet(?)", [files[2]]).fetchall()
+    events = connection.execute(
+        """select region_id, start_time, end_time, duration_minutes, peak_rrp, avg_rrp
+           from read_parquet(?) where end_time > ? and start_time < ? order by start_time""",
+        [files[0], days[0], days[-1] + timedelta(days=1)],
+    ).fetchall()
+    stations = connection.execute("from read_parquet(?)", [files[1]]).fetchall()
+    constraints = connection.execute("from read_parquet(?)", [files[2]]).fetchall()
     moved: dict[tuple, list] = {}
     for region, start, name, fuel, before, after, _ in stations:
         moved.setdefault((region, start), []).append([name, fuel, round(before), round(after)])
@@ -188,10 +187,6 @@ def _spikes(gold: Path, days: list[date]) -> list[dict]:
         }
         for region, start, end, minutes, peak, average in events
     ]  # fmt: skip
-
-
-def _latest_run(root: Path, day: date) -> dict:
-    return json.loads(max((root / "runs" / f"market_date={day}").glob("*.json")).read_text())
 
 
 def _run_summary(record: dict) -> dict:
@@ -242,12 +237,14 @@ def export(root: Path, out: Path, days: int = 28) -> list[date]:
     newest = loaded[-1]
     loaded = [day for n in range(days) if (day := newest - timedelta(days=n)) in loaded]
     loaded = sorted(day for n, day in enumerate(loaded) if day == newest - timedelta(days=n))
-    runs = {day: _latest_run(root, day) for day in loaded}
-    for day in loaded:
-        _dump(out / "days" / f"{day}.json", _day(gold, day))
-        _dump(out / "network" / f"{day}.json", _network(gold, day))
-        _dump(out / "runs" / f"{day}.json", _run_detail(runs[day]))
-    _dump(out / "daily.json", _daily(gold, loaded))
+    runs = {day: newest_record(run_folder(root, day)) for day in loaded}
+    with connect() as connection:
+        for day in loaded:
+            _dump(out / "days" / f"{day}.json", _day(connection, gold, day))
+            _dump(out / "network" / f"{day}.json", _network(connection, gold, day))
+            _dump(out / "runs" / f"{day}.json", _run_detail(runs[day]))
+        _dump(out / "daily.json", _daily(connection, gold, loaded))
+        spikes = _spikes(connection, gold, loaded)
     _dump(
         out / "index.json",
         {
@@ -257,7 +254,7 @@ def export(root: Path, out: Path, days: int = 28) -> list[date]:
             "price_cap": price_cap(newest),
             "cumulative_price_threshold": cumulative_price_threshold(newest),
             "spike_threshold": SPIKE_THRESHOLD,
-            "spikes": _spikes(gold, loaded),
+            "spikes": spikes,
             "runs": [_run_summary(record) for record in runs.values()],
         },
     )  # fmt: skip

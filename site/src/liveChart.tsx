@@ -197,6 +197,8 @@ const Tracks = memo(function Tracks({ live, region: name, width }: { live: Live;
   const line = path(region.price, 0, SLOTS, x, p.y);
   const later = path(region.price, LAST, length, x, p.y);
   const peak = region.price.indexOf(high);
+  // A forecast price holds for half an hour, which is named by its end.
+  const spot = snap(live, peak);
 
   /** The usual range as an area, one step for each half hour. */
   const band = (what: "price" | "demand", y: (value: number) => number, floor: number, ceiling: number) => {
@@ -273,9 +275,9 @@ const Tracks = memo(function Tracks({ live, region: name, width }: { live: Live;
       </g>
       {peak >= 0 && (
         <>
-          <circle cx={x(peak + 0.5)} cy={p.y(high)} r={4} fill={high < 0 ? "var(--cheap)" : "var(--dear)"} stroke="var(--panel)" strokeWidth={2} />
+          <circle cx={x(spot + 0.5)} cy={p.y(high)} r={4} fill={high < 0 ? "var(--cheap)" : "var(--dear)"} stroke="var(--panel)" strokeWidth={2} />
           <text className="tick" x={right} y={PRICE.top - 12} textAnchor="end">
-            {peak >= SLOTS ? "Forecast high" : "High"} {dollars(high)} at {clock(endOf(live, peak))}
+            {peak >= SLOTS ? "Forecast high" : "High"} {dollars(high)} at {clock(endOf(live, spot))}
           </text>
         </>
       )}

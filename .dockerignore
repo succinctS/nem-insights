@@ -1,0 +1,12 @@
+# Only what the image is built from. Data never goes into it.
+*
+!pyproject.toml
+!README.md
+!src
+!site
+**/__pycache__
+site/dist
+site/e2e
+site/node_modules
+site/public/data
+site/test-results

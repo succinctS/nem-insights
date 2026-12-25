@@ -1,6 +1,7 @@
 # 0004: Container Apps job and blob static website in Australia East
 
-Status: Accepted, 2026-12-23. Design only: nothing is deployed, and creating it needs the owner's go-ahead on cost.
+Status: Accepted, 2026-12-23. [0016](0016-azure-deployment.md) changes how often it loads, how the data is kept
+between runs, and the monitoring. Nothing is deployed, and creating it needs the owner's go-ahead on cost.
 
 ## Context
 

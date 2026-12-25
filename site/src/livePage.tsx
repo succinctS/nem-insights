@@ -465,7 +465,7 @@ function Notes({ live }: { live: Live }) {
         <dt>Time</dt>
         <dd>NEM time is Brisbane time all year, with no daylight saving. Each time marks the end of a five-minute interval, or of a half hour in the forecast.</dd>
         <dt>Updates</dt>
-        <dd>The page checks for new data every minute. New data is loaded from AEMO about every 15 minutes, and is shown only if it passes quality checks.</dd>
+        <dd>The page checks for new data every minute. New data is loaded from AEMO every five minutes, and is shown only if it passes quality checks.</dd>
       </dl>
     </section>
   );

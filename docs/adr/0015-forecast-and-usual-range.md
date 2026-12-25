@@ -1,6 +1,6 @@
 # 0015: AEMO's forecast, and what is usual
 
-Status: Proposed, 2026-12-25
+Status: Proposed, 2026-12-25. With [0016](0016-azure-deployment.md), only the newest forecast is kept.
 
 ## Context
 

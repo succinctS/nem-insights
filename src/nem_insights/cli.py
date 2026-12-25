@@ -1,16 +1,20 @@
-"""Command line: `nem run` loads data, `nem show` prints a day, `nem export` feeds the site."""
+"""Command line: `nem run` loads data, `nem show` prints a day, `nem export` feeds the site.
+
+`nem job` is what Azure runs. It does all of it, and keeps the data in a storage account.
+"""
 
 from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from functools import partial
 from pathlib import Path
 
 from . import pipeline
-from .config import DATA_DIR, nem_today
+from .config import DATA_DIR, LISTING_LIFE_SECONDS, NEM_TZ, nem_today
 from .export import export
 from .live import export_live
 from .nemweb import NemWebClient, NotPublishedError, ThrottledError
@@ -38,6 +42,11 @@ def _parser() -> argparse.ArgumentParser:
     site = commands.add_parser("export", help="write the newest days as JSON for the site")
     site.add_argument("--out", type=Path, default=Path("site/public/data"))
     site.add_argument("--days", type=int, default=28)
+    job = commands.add_parser("job", help="load what is new and publish the site to Azure")
+    job.add_argument("--storage", default=os.environ.get("NEM_STORAGE_URL"),
+                     help="address of the storage account, default: NEM_STORAGE_URL")  # fmt: skip
+    job.add_argument("--site", type=Path, default=os.environ.get("NEM_SITE_DIR", "site/dist"),
+                     help="the built site, default: NEM_SITE_DIR or site/dist")  # fmt: skip
     return parser
 
 
@@ -51,7 +60,7 @@ def _days(args: argparse.Namespace) -> list[date]:
 
 def _run(args: argparse.Namespace) -> int:
     failed = False
-    with NemWebClient() as client:
+    with NemWebClient(listing_life=LISTING_LIFE_SECONDS) as client:
         loads = {
             str(day): partial(pipeline.run_day, args.data_dir, client, day, current=args.current)
             for day in _days(args)
@@ -122,9 +131,28 @@ def _show(args: argparse.Namespace) -> int:
     return 0
 
 
+def _job(args: argparse.Namespace) -> int:
+    from . import job, storage  # These need the packages in the `azure` extra.
+
+    if not args.storage:
+        print("Say which storage account, with --storage or NEM_STORAGE_URL", file=sys.stderr)
+        return 2
+    client = NemWebClient(
+        attempts=3, seconds=job.LOADING_SECONDS, listing_life=LISTING_LIFE_SECONDS
+    )
+    with client:
+        try:
+            return job.run(args.data_dir, storage.Storage.at(args.storage), client, args.site,
+                           datetime.now(NEM_TZ))  # fmt: skip
+        except storage.ConflictError as error:
+            print(error, file=sys.stderr)
+            return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    for noisy in ("httpx", "azure"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     args = _parser().parse_args(argv)
     if args.command == "export":
         latest = export_live(args.data_dir, args.out)
@@ -132,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
         days = export(args.data_dir, args.out, args.days)
         print(f"exported {days[0]} to {days[-1]} to {args.out}")
         return 0
-    return {"run": _run, "rebuild": _rebuild, "show": _show}[args.command](args)
+    return {"run": _run, "rebuild": _rebuild, "show": _show, "job": _job}[args.command](args)
 
 
 if __name__ == "__main__":

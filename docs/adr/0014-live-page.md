@@ -1,6 +1,7 @@
 # 0014: A live page, fed by one small file
 
-Status: Proposed, 2026-12-25. Built, and run by hand until deployment.
+Status: Proposed, 2026-12-25. Built, and run by hand until deployment. With
+[0016](0016-azure-deployment.md) it loads every five minutes, and says "Delayed" after 15.
 
 ## Context
 

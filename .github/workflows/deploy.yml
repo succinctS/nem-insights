@@ -1,0 +1,61 @@
+# Runs only when someone starts it by hand. "preview" shows what would change in Azure and changes
+# nothing. "deploy" creates or updates it, which costs money. See docs/deployment.md.
+name: Deploy
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Preview changes nothing. Deploy changes Azure, which costs money.
+        type: choice
+        options: [preview, deploy]
+        default: preview
+permissions: {}
+concurrency:
+  group: deploy
+env:
+  GROUP: rg-nem-insights
+  SITE_NAME: ${{ vars.SITE_NAME }}
+  IMAGE: ghcr.io/succincts/nem-insights:${{ github.sha }}
+jobs:
+  azure:
+    if: github.ref == 'refs/heads/main' # Azure lets no other branch sign in.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # to sign in to Azure, with no password
+      packages: write # to store the image
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sign in to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Show what would change
+        run: >-
+          az deployment group what-if --resource-group "$GROUP" --template-file infra/main.bicep
+          --parameters siteName="$SITE_NAME" image="$IMAGE"
+      - name: Build and store the image
+        if: inputs.action == 'deploy'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          docker build --tag "$IMAGE" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
+          docker logout ghcr.io
+      - name: Check that Azure can fetch the image
+        if: inputs.action == 'deploy'
+        run: |
+          if ! docker manifest inspect "$IMAGE" > /dev/null; then
+            echo "::error::The image is private, so Azure cannot fetch it. Nothing in Azure was changed. Step 4 of docs/deployment.md says how to make it public. Then run this again."
+            exit 1
+          fi
+      - name: Deploy
+        if: inputs.action == 'deploy'
+        run: |
+          site=$(az deployment group create --resource-group "$GROUP" --template-file infra/main.bicep \
+            --parameters siteName="$SITE_NAME" image="$IMAGE" --query properties.outputs.site.value --output tsv)
+          echo "The site is at $site and changes within five minutes. After the very first deployment it takes over an hour, while four weeks of data load." >> "$GITHUB_STEP_SUMMARY"

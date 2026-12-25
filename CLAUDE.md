@@ -17,12 +17,14 @@ nem run --current                     # yesterday, today and AEMO's newest forec
 nem export                            # JSON for the site, into site/public/data
 cd site && npm ci && npm run dev      # then /live.html, or / for the analysis; also: npm test, npm run build
 python tests/make_site_data.py 8 site/e2e/data && cd site && npm run e2e   # browser tests
+docker build -t nem-insights . && python tests/rehearse_azure.py nem-insights   # the Azure job, nothing in Azure
+bicep build infra/main.bicep --stdout > /dev/null   # CI allows no warnings
 ```
 
 ## Rules
 
 - Azure Australia East only. Infrastructure is Bicep. CI/CD is GitHub Actions.
-- Ask the owner before creating anything in Azure that costs money.
+- Ask the owner before creating anything in Azure that costs money. Only the owner starts the Deploy workflow.
 - No client names, client data, client code or credentials. Public or synthetic data only.
   Never commit `data/`.
 - Work on a branch and open a pull request.
@@ -53,3 +55,6 @@ python tests/make_site_data.py 8 site/e2e/data && cd site && npm run e2e   # bro
 - `site/src/geography.ts` is made by `site/scripts/make_map.py`. Do not edit it by hand.
 - `.hero` is dark in both themes, so theme tokens are declared on `:root, .hero`.
 - Tests build reports with `tests/fake_nemweb.py`. They must not reach the network.
+- `nem job` starts with an empty disk. A file that a later run reads must be listed in `job._needed` (ADR 0016).
+- The alert looks for the words in `job.PUBLISHED`, so log them only when the prices are fresh.
+- After a change to `config`, `mms`, `silver`, `gold` or `sql`, the deployed job makes all four weeks again.

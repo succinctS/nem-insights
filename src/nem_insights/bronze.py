@@ -49,14 +49,14 @@ class BronzeFile:
     url: str
 
 
-def _sidecar(path: Path) -> Path:
+def sidecar(path: Path) -> Path:
     return path.with_name(path.name + ".meta.json")
 
 
 def _committed(path: Path) -> BronzeFile | None:
-    if not (path.exists() and _sidecar(path).exists()):
+    if not (path.exists() and sidecar(path).exists()):
         return None
-    meta = json.loads(_sidecar(path).read_text())
+    meta = json.loads(sidecar(path).read_text())
     if hashlib.sha256(path.read_bytes()).hexdigest() != meta["sha256"]:
         log.warning("%s does not match its recorded hash; fetching it again", path)
         return None
@@ -92,7 +92,7 @@ class BronzeStore:
             "fetched_at": datetime.now(UTC).isoformat(timespec="seconds"),
         }
         write_atomic(path, content)
-        write_atomic(_sidecar(path), json.dumps(meta, indent=2).encode())
+        write_atomic(sidecar(path), json.dumps(meta, indent=2).encode())
         log.info("landed %s (%d bytes)", path.name, len(content))
         return BronzeFile(path, digest, url)
 

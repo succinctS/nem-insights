@@ -11,13 +11,18 @@ from pathlib import Path
 
 import pyarrow.parquet as pq
 
-from . import __version__, gold, quality, silver
-from .bronze import BronzeStore
+from . import __version__, config, gold, mms, quality, silver, sql
+from .bronze import BronzeFile, BronzeStore
 from .files import write_atomic
-from .nemweb import NemWebClient
+from .nemweb import NemWebClient, NotPublishedError
 from .sql import silver_day, silver_forecast
 
 log = logging.getLogger(__name__)
+
+# Changes with the code that makes silver and gold, so a day made by older code is made again.
+BUILD = hashlib.sha256(
+    b"".join(Path(module.__file__).read_bytes() for module in (config, mms, silver, gold, sql))
+).hexdigest()[:12]
 
 GOLD_INPUTS = {
     "region_interval": ["silver.dispatch_price", "silver.dispatch_region"],
@@ -38,7 +43,8 @@ GOLD_INPUTS = {
 def run_day(root: Path, client: NemWebClient | None, day: date, *, current: bool = False) -> dict:
     """Load one day. Safe to repeat: finished downloads are skipped, partitions replaced.
 
-    With no client, silver and gold are rebuilt from the files already in bronze.
+    With nothing new to read, nothing is rebuilt and the last run's record is returned. With no
+    client, silver and gold are always rebuilt, from the files already in bronze.
     """
     started = datetime.now(UTC)
     bronze = BronzeStore(root)
@@ -52,12 +58,17 @@ def run_day(root: Path, client: NemWebClient | None, day: date, *, current: bool
         generators = bronze.land_generators(client)
         rooftop = bronze.land_rooftop(client, day)
 
-    silver_outputs, inputs = silver.build(root, bronze, generators, rooftop, day)
+    inputs = silver.inputs(bronze, generators, rooftop, day)
+    if not inputs["dispatch_price"]:
+        raise (NotPublishedError if client else FileNotFoundError)(f"no dispatch files for {day}")
+    if client and (last := _repeated(root, run_folder(root, day), inputs)):
+        return last
+    silver_outputs = silver.build(root, inputs, day)
     with silver_day(root, day) as connection:
         checks = quality.run(connection, day, complete=bronze.has_archive(day))
     gold_outputs = {} if quality.failures(checks) else gold.build(root, day)
     return _record(
-        root, root / "runs" / f"market_date={day}", {"market_date": day.isoformat()}, started,
+        root, run_folder(root, day), {"market_date": day.isoformat()}, started,
         checks, silver_outputs, inputs, gold_outputs,
     )  # fmt: skip
 
@@ -66,15 +77,41 @@ def run_forecast(root: Path, client: NemWebClient) -> dict:
     """Load AEMO's newest forecast, in place of the one before it."""
     started = datetime.now(UTC)
     file = BronzeStore(root).land_forecast(client)
+    inputs = {name: [file] for name in silver.FORECAST_TABLES}
+    if last := _repeated(root, run_folder(root), inputs):
+        return last
     silver_outputs = silver.build_forecast(root, file)
     with silver_forecast(root) as connection:
         checks = quality.run_forecast(connection)
     gold_outputs = {} if quality.failures(checks) else gold.build_forecast(root)
-    inputs = {name: [file] for name in silver_outputs}
     return _record(
-        root, root / "runs" / "forecast", {"forecast": file.path.name}, started,
+        root, run_folder(root), {"forecast": file.path.name}, started,
         checks, silver_outputs, inputs, gold_outputs,
     )  # fmt: skip
+
+
+def run_folder(root: Path, day: date | None = None) -> Path:
+    """Where the records of a day's runs are kept, or of the forecast's."""
+    return root / "runs" / (f"market_date={day}" if day else "forecast")
+
+
+def newest_record(folder: Path) -> dict | None:
+    records = sorted(folder.glob("*.json"))
+    return json.loads(records[-1].read_text()) if records else None
+
+
+def _repeated(root: Path, folder: Path, inputs: dict[str, list[BronzeFile]]) -> dict | None:
+    """The newest record, if running again would only repeat what it published."""
+    last = newest_record(folder)
+    if not last or last["status"] != "published" or last.get("build") != BUILD:
+        return None
+    read = {source.get("sha256") for output in last["outputs"] for source in output["inputs"]}
+    if read - {None} != {file.sha256 for files in inputs.values() for file in files}:
+        return None
+    if not all((root / output["file"]).exists() for output in last["outputs"]):
+        return None
+    log.info("%s: nothing new", folder.name)
+    return last
 
 
 def _record(
@@ -84,7 +121,7 @@ def _record(
     started: datetime,
     checks: list[quality.Check],
     silver_outputs: dict[str, Path],
-    inputs: dict[str, list],
+    inputs: dict[str, list[BronzeFile]],
     gold_outputs: dict[str, Path],
 ) -> dict:
     """Write down what a run checked and built, then raise if it was not fit to publish."""
@@ -101,6 +138,7 @@ def _record(
         **subject,
         "status": "blocked" if failures else "published",
         "code_version": __version__,
+        "build": BUILD,
         "started_at": started.isoformat(timespec="seconds"),
         "finished_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "checks": quality.as_dicts(checks),
@@ -120,7 +158,7 @@ def _record(
     return record
 
 
-def _source(root: Path, file) -> dict:
+def _source(root: Path, file: BronzeFile) -> dict:
     return {"file": str(file.path.relative_to(root)), "sha256": file.sha256, "url": file.url}
 
 

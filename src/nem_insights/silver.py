@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date, datetime
+from functools import lru_cache
 from pathlib import Path
 
 import pyarrow as pa
@@ -59,6 +60,7 @@ GENERATOR = pa.schema(
 )  # fmt: skip
 
 
+@lru_cache(maxsize=4096)  # A day has 400,000 rows and 288 different times.
 def _timestamp(value: str) -> datetime:
     return datetime.strptime(value, "%Y/%m/%d %H:%M:%S")
 
@@ -202,38 +204,38 @@ def _generators(file: BronzeFile) -> pa.Table:
     return _table(rows, GENERATOR)
 
 
-def build(
-    root: Path,
-    bronze: BronzeStore,
-    generators: BronzeFile,
-    rooftop: list[BronzeFile],
-    day: date,
-) -> tuple[dict[str, Path], dict[str, list[BronzeFile]]]:
-    """Rebuild every silver table for a day. Returns the outputs and their bronze inputs."""
-    dispatch_files = bronze.files_for(DISPATCH_IS, day)
-    scada_files = bronze.files_for(DISPATCH_SCADA, day)
+def inputs(
+    bronze: BronzeStore, generators: BronzeFile, rooftop: list[BronzeFile], day: date
+) -> dict[str, list[BronzeFile]]:
+    """The bronze files that each silver table of a day is built from."""
+    dispatch = bronze.files_for(DISPATCH_IS, day)
+    return {
+        **dict.fromkeys(DISPATCH_TABLES, dispatch),
+        "unit_scada": bronze.files_for(DISPATCH_SCADA, day),
+        "rooftop_pv": rooftop,
+        "generator": [generators],
+    }
+
+
+def build(root: Path, files: dict[str, list[BronzeFile]], day: date) -> dict[str, Path]:
+    """Rebuild every silver table for a day from its inputs."""
     tables = {
-        **{
-            name: (table, dispatch_files)
-            for name, table in _solutions(
-                dispatch_files, DISPATCH_TABLES, "SETTLEMENTDATE", day
-            ).items()
-        },
-        "unit_scada": (_scada(scada_files, day), scada_files),
-        "rooftop_pv": (_rooftop(rooftop, day), rooftop),
-        "generator": (_generators(generators), [generators]),
+        **_solutions(files["dispatch_price"], DISPATCH_TABLES, "SETTLEMENTDATE", day),
+        "unit_scada": _scada(files["unit_scada"], day),
+        "rooftop_pv": _rooftop(files["rooftop_pv"], day),
+        "generator": _generators(*files["generator"]),
     }
     outputs = {}
-    for name, (table, _) in tables.items():
+    for name, table in tables.items():
         path = root / "silver" / name / f"market_date={day}" / "data.parquet"
         write_parquet(path, table)
         outputs[name] = path
         log.info("silver %s %s: %d rows", name, day, table.num_rows)
-    return outputs, {name: files for name, (_, files) in tables.items()}
+    return outputs
 
 
 def build_forecast(root: Path, file: BronzeFile) -> dict[str, Path]:
-    """Replace the forecast tables. They hold the newest forecast only; bronze keeps them all."""
+    """Replace the forecast tables. They hold the newest forecast only."""
     outputs = {}
     for name, table in _solutions([file], FORECAST_TABLES, "DATETIME").items():
         outputs[name] = root / "silver" / name / "data.parquet"

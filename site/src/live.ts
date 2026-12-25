@@ -423,8 +423,8 @@ export function nearest(zone: string = Intl.DateTimeFormat().resolvedOptions().t
 
 /** Minutes since the newest interval ended. NEM time is ten hours ahead of UTC all year. */
 export const age = (live: Live, now: number) => Math.max(0, Math.floor((now - (live.latest - 600 * MINUTE)) / MINUTE));
-/** The load runs every 15 minutes and takes a few. Older than this means a load was missed. */
-export const LATE = 30;
+/** New prices come every five minutes. Older than this means three loads in a row brought none. */
+export const LATE = 15;
 export function ago(minutes: number): string {
   if (minutes < 1) return "just now";
   if (minutes < 60) return `${minutes} min ago`;
