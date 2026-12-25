@@ -77,9 +77,11 @@ The run's summary shows the site's address.
 
 ## 5. Wait for the first load
 
-The first load asks AEMO for about 2,500 files, one a second, so it takes a little over an hour. Until then
-the address shows an error. Within about half an hour Azure emails you that there have been no fresh prices for
-an hour. That is expected this once, and shows that the alert works. A second email says when it is over.
+The first load asks AEMO for about 1,500 files, no faster than one a second, and makes four weeks of tables
+from them. It takes a little over an hour, spread over about 13 runs. Until then the address shows an error.
+
+Within about half an hour Azure emails you that there have been no fresh prices for an hour. That is expected
+this once, and shows that the alert works. A second email says when it is over.
 
 ## Afterwards
 

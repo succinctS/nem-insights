@@ -10,8 +10,8 @@ go-ahead on cost. Changes [0004](0004-australia-east-hosting.md), [0014](0014-li
 load every 15 minutes. Two facts shaped the rest:
 
 - **The container starts each run with an empty disk.** What one run learns must be stored for the next.
-- **Azure charges for storage by the request.** Two days of five-minute files are about 2,300 files, with a
-  sidecar each. Reading them one by one was most of the estimated bill, and grew with every extra load.
+- **Azure charges for storage by the request.** Two days of five-minute files are about 1,200 files, and
+  as many sidecars. Reading them one by one was most of the estimated bill, and grew with every extra load.
 
 ## Decision
 
@@ -28,7 +28,7 @@ replaces it in one. That makes a load every five minutes cheaper than one every 
 NEMWeb by its third minute 97% of the time, and the output of generators 57%. The next run picks up the rest.
 
 **A load that is too long takes turns.** No download starts after three minutes, and Azure ends a run after
-four and a half. The first load, about 2,500 files one second apart, needs about 15 runs, and the site appears
+four and a half. The first load, about 1,500 files one second apart, needs about 13 runs, and the site appears
 when it has every day. After a change to how the tables are made, the site shows the older tables until the new
 ones are ready.
 
