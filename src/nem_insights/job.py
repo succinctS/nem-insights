@@ -30,19 +30,17 @@ def run(root: Path, storage: Storage, client: NemWebClient, site: Path, now: dat
 
     Returns 0 unless something went wrong, even if it was AEMO that stopped publishing.
 
-    The site changes only when nothing is left to load. The first run, and the first after a change
-    to how the tables are made, have four weeks to load. They take many turns at it, and until the
-    last one the site stays as it was.
+    The first load has four weeks to fetch. It takes many turns, and publishes once it has a table
+    for every day. After a change to how the tables are made, all of them are made again over many
+    turns. Meanwhile the site shows the older ones, so its prices stay fresh.
     """
     days = [now.date() - timedelta(days=n) for n in range(USUAL_DAYS + 1)]
     storage.restore(root)
-    try:
-        failed = _load(root, storage, client, days, hourly=now.minute < 5)
-    except OutOfTimeError:
-        storage.save(root, _needed(root, days))
-        log.info("out of time, with more to load; the next run carries on")
-        return 0
+    failed, more = _load(root, storage, client, days, hourly=now.minute < 5)
     storage.save(root, _needed(root, days))
+    if more and not all(newest_record(run_folder(root, day)) for day in days):
+        log.info("the site is published when every day is loaded")
+        return int(failed)
     out = root / "site"
     shutil.copytree(site, out, dirs_exist_ok=True)
     latest = export_live(root, out / "data")
@@ -57,8 +55,9 @@ def run(root: Path, storage: Storage, client: NemWebClient, site: Path, now: dat
 
 def _load(
     root: Path, storage: Storage, client: NemWebClient, days: list[date], hourly: bool
-) -> bool:
-    """Load what is new, newest first. Returns whether anything went wrong."""
+) -> tuple[bool, bool]:
+    """Load what is new, newest first. Returns whether anything went wrong, and whether there is
+    more to load."""
     today, yesterday, *finished = days
     loads = [
         ("yesterday", partial(run_day, root, client, yesterday, current=True)),
@@ -75,16 +74,17 @@ def _load(
         try:
             load()
         except OutOfTimeError:
-            raise
+            log.info("%s: out of time, so the next run carries on from here", name)
+            return failed, True
         except NotPublishedError as error:
             log.warning("%s: not on NEMWeb yet: %s", name, error)
         except ThrottledError as error:
             log.error("%s: NEMWeb refused the request, so no more are made: %s", name, error)
-            return True
+            return True, True
         except Exception:  # One late or damaged file must not hold back the rest.
             log.exception("%s: not loaded", name)
             failed = True
-    return failed
+    return failed, False
 
 
 def _due(root: Path, day: date, hourly: bool) -> bool:

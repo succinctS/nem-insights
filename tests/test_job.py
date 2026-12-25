@@ -147,7 +147,10 @@ def test_one_damaged_file_does_not_hold_back_the_rest(run, market, azure):
 
 
 def test_when_nemweb_refuses_the_run_stops_asking_and_publishes_what_it_has(run, market, azure):
-    run()
+    market.failures = [403]
+    assert run() == 1
+    assert not azure.site.blobs  # The first load has nothing to show yet.
+    assert run() == 0
     market.requests.clear()
     market.failures = [403]
     assert run(NOW + timedelta(minutes=5)) == 1
@@ -190,19 +193,22 @@ def test_yesterday_stays_up_until_today_has_a_file(run, market, azure):
     assert served(azure, "live")["regions"]["NSW1"]["fuel"]["Black coal"][-1] is None
 
 
-def test_new_code_makes_every_day_again_before_the_site_changes(run, market, azure, monkeypatch):
+def test_new_code_makes_every_day_again_while_the_prices_stay_fresh(
+    run, market, azure, monkeypatch
+):
     run()
-    before = azure.site.blobs["data/live.json"].etag
     for module in (job, pipeline):
         monkeypatch.setattr(module, "BUILD", "new")
+    archives = {"PUBLIC_DISPATCHIS_20261220.zip", "PUBLIC_DISPATCHIS_20261221.zip"}
     market.requests.clear()
-    market.allowance = 8
+    market.publish_current(intervals(TODAY)[3:4])
+    market.allowance = 15  # Enough for yesterday, today and the forecast.
     assert run(NOW + timedelta(minutes=5)) == 0
-    assert azure.site.blobs["data/live.json"].etag == before
+    assert served(azure, "live")["latest"] == f"{TODAY}T00:20:00"
+    assert not archives <= set(zips(market))
     market.allowance = None
     assert run(NOW + timedelta(minutes=10)) == 0
-    assert azure.site.blobs["data/live.json"].etag != before
-    assert {"PUBLIC_DISPATCHIS_20261220.zip", "PUBLIC_DISPATCHIS_20261221.zip"} <= set(zips(market))
+    assert archives <= set(zips(market))
 
 
 def test_the_site_is_sent_in_order_and_served_well(run, market, azure):
