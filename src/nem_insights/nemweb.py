@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 import time
 from urllib.parse import urljoin
@@ -33,6 +34,10 @@ class ThrottledError(Exception):
     """
 
 
+class OutOfTimeError(Exception):
+    """The time allowed for downloads is used up. The next run carries on from here."""
+
+
 def _is_transient(error: BaseException) -> bool:
     if isinstance(error, httpx.HTTPStatusError):
         return error.response.status_code == 429 or error.response.status_code >= 500
@@ -41,7 +46,11 @@ def _is_transient(error: BaseException) -> bool:
 
 
 class NemWebClient:
-    """Makes one request at a time, to stay a polite user of a free public service."""
+    """Makes one request at a time, to stay a polite user of a free public service.
+
+    After `seconds`, a new request raises OutOfTimeError. A directory listing is used again until it
+    is `listing_life` seconds old, because yesterday and today are read from the same ones.
+    """
 
     def __init__(
         self,
@@ -49,6 +58,8 @@ class NemWebClient:
         attempts: int = 5,
         max_wait: float = 60,
         request_gap: float = config.REQUEST_GAP_SECONDS,
+        seconds: float = math.inf,
+        listing_life: float = 0,
     ) -> None:
         self._http = httpx.Client(
             transport=transport,
@@ -60,6 +71,9 @@ class NemWebClient:
         self._max_wait = max_wait
         self._request_gap = request_gap
         self._next_request = 0.0
+        self._deadline = time.monotonic() + seconds
+        self._listing_life = listing_life
+        self._listings: dict[str, tuple[float, list[str]]] = {}
 
     def __enter__(self) -> NemWebClient:
         return self
@@ -79,6 +93,8 @@ class NemWebClient:
 
     def _get_once(self, url: str) -> httpx.Response:
         time.sleep(max(0.0, self._next_request - time.monotonic()))
+        if time.monotonic() > self._deadline:
+            raise OutOfTimeError(f"no time left to ask for {url}")
         self._next_request = time.monotonic() + self._request_gap
         response = self._http.get(url)
         if response.status_code == 404:
@@ -90,5 +106,9 @@ class NemWebClient:
 
     def list_files(self, url: str) -> list[str]:
         """Absolute URLs of the files in a NEMWeb directory, sorted by name."""
-        links = (urljoin(url, href) for href in _HREF.findall(self.get(url).text))
-        return sorted(link for link in links if link.lower().endswith((".zip", ".csv")))
+        read_at, files = self._listings.get(url, (-math.inf, []))
+        if time.monotonic() - read_at >= self._listing_life:
+            links = (urljoin(url, href) for href in _HREF.findall(self.get(url).text))
+            files = sorted(link for link in links if link.lower().endswith((".zip", ".csv")))
+            self._listings[url] = (time.monotonic(), files)
+        return files

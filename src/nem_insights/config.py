@@ -16,7 +16,9 @@ REGIONS = ("NSW1", "QLD1", "SA1", "TAS1", "VIC1")
 BASE_URL = os.environ.get("NEM_BASE_URL", "https://www.nemweb.com.au")
 USER_AGENT = os.environ.get("NEM_USER_AGENT", "python-nemweb-client/0.1")
 # NEMWeb refused requests with 403 after about 490 downloads at three a second.
-REQUEST_GAP_SECONDS = 1.0
+REQUEST_GAP_SECONDS = float(os.environ.get("NEM_REQUEST_GAP_SECONDS", "1"))
+# A run reads the same directory for more than one day. It can use one listing for all of them.
+LISTING_LIFE_SECONDS = 300.0
 DATA_DIR = Path(os.environ.get("NEM_DATA_DIR", "data"))
 
 MARKET_FLOOR_PRICE = -1000.0
