@@ -91,7 +91,7 @@ function Diagram({ model, network, span, region, onRegion, link, onLink }: Props
     <>
       <p className="value when">
         <b>
-          {fullDay(time)}, {clock(time)}
+          {fullDay(time)}, {clock(time)} to {clock(time + 5 * MINUTE)}
         </b>
         {at === widest && " The widest price gap in the period"}
       </p>

@@ -314,7 +314,7 @@ function Latest({ model, region, onSelect }: { model: Model; region: Region; onS
         <p>
           Latest loaded interval
           <b>
-            {fullDay(end - MINUTE)}, {clock(end - 5 * MINUTE)}
+            {fullDay(end)}, {clock(end)}
           </b>
         </p>
         {REGIONS.map((r) => {

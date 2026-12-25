@@ -78,6 +78,22 @@ test("a turning point opens its time and its region", async ({ page }) => {
   await expect(page.locator("#detail")).toHaveText("Victoria");
 });
 
+test("names a forecast high by the end of its half hour", async ({ page }) => {
+  const file = await market();
+  file.forecast!.regions.QLD1.price[3] = 250; // The fourth half hour after midnight.
+  await serve(page, () => file);
+  await open(page, "#QLD1");
+  await expect(page.locator("svg text", { hasText: /^Forecast high/ })).toHaveText("Forecast high $250 at 02:00");
+});
+
+test("both pages give the newest prices the same time", async ({ page }) => {
+  await open(page);
+  const time = "Tue, 22 Dec, 00:00";
+  await expect(status(page)).toContainText(time);
+  await page.getByRole("link", { name: "Four-week analysis" }).click();
+  await expect(page.locator(".latest p")).toHaveText(`Latest loaded interval${time}`);
+});
+
 test("reads out the trade between regions, and tells a closed link from a full one", async ({ page }) => {
   await open(page);
   await slider(page).press("Home");
