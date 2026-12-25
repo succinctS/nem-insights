@@ -17,7 +17,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.9"]
+azure = ["azure-identity>=1.19,<2", "azure-storage-blob>=12.24,<13"]
+dev = ["nem-insights[azure]", "pytest>=8", "pytest-xdist>=3", "ruff>=0.9"]
 
 [project.scripts]
 nem = "nem_insights.cli:main"
@@ -27,6 +28,7 @@ packages = ["src/nem_insights"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-n auto"
 pythonpath = ["src", "tests"]
 
 [tool.ruff]

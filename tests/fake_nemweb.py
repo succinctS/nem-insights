@@ -18,6 +18,7 @@ from nem_insights.config import (
     REGIONS,
     ROOFTOP_PREFIX,
 )
+from nem_insights.nemweb import OutOfTimeError
 
 DAY = date(2026, 12, 21)
 UNITS = {"COAL1": ("NSW1", "Black coal", 4000.0), "WIND1": ("VIC1", "Wind", 1200.0),
@@ -177,6 +178,7 @@ class FakeNemWeb:
         self.files: dict[str, bytes] = {}
         self.requests: list[str] = []
         self.failures: list[int] = []
+        self.allowance: int | None = None  # Requests left until a run is out of time.
         self.publish_generators()
 
     def publish_generators(self) -> None:
@@ -229,6 +231,10 @@ class FakeNemWeb:
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        if self.allowance is not None:
+            self.allowance -= 1
+            if self.allowance < 0:
+                raise OutOfTimeError(path)
         self.requests.append(path)
         if self.failures:
             return httpx.Response(self.failures.pop(0))
