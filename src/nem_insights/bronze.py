@@ -159,6 +159,31 @@ class BronzeStore:
                 break
         return landed
 
+    def landed_generators(self) -> BronzeFile:
+        """The newest generator list already on disk."""
+        found = [
+            (match.group(1), path)
+            for path in (self.root / "generators").glob("*")
+            if (match := _GENERATORS.search(path.as_posix())) and _committed(path)
+        ]
+        if not found:
+            raise FileNotFoundError("no generator list is landed; load a day first")
+        return _committed(max(found)[1])
+
+    def landed_rooftop(self, day: date) -> list[BronzeFile]:
+        """Rooftop files already on disk for a day: half-hourly files if any, else weekly zips."""
+        folder = self.root / "rooftop_pv"
+        paths = sorted((folder / "current" / day.isoformat()).glob("*.zip"))
+        if not paths:
+            for path in sorted((folder / "archive").glob("*.zip")):
+                start = datetime.strptime(
+                    _ROOFTOP_ARCHIVE.search(path.as_posix()).group(1), "%Y%m%d"
+                )
+                # Files are stamped half an hour late, so a day can end in the next week's zip.
+                if start.date() - timedelta(days=1) <= day < start.date() + timedelta(days=7):
+                    paths.append(path)
+        return [found for path in paths if (found := _committed(path))]
+
     def has_archive(self, day: date) -> bool:
         return all(_committed(self._archive_path(feed, day)) for feed in FEEDS)
 

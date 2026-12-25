@@ -1,6 +1,6 @@
 # 0010: React with charts drawn directly in SVG
 
-Status: Proposed, 2026-12-23
+Status: Accepted, 2026-12-23
 
 ## Decision
 
@@ -8,7 +8,9 @@ The site is React and TypeScript, built with Vite into static files. Charts are 
 React components, using `d3-scale` for the arithmetic. The price calendar has over 8,000 cells, so it
 is drawn on a canvas.
 
-- One region and one period apply to the whole page. Price, demand, fuel and flow are separate charts on
+- The page is split into seven views. The view, region and period are kept in the address, so any screen can
+  be linked to.
+- One region and one period apply to every view. Price, demand, fuel and flow are separate charts on
   one time axis with one cursor, never two scales on one chart.
 - When there are more intervals than pixels, each pixel keeps its lowest and highest value. Averaging
   would hide the spikes.
@@ -29,5 +31,5 @@ is drawn on a canvas.
 
 ## Consequences
 
-- The page is about 90 KB of compressed script, plus its font and data.
+- The page is about 107 KB of compressed script, plus its font and data.
 - New chart types have to be written. Axes, tooltip and keyboard control are shared.

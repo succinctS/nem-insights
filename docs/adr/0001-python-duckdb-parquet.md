@@ -1,6 +1,6 @@
 # 0001: Python, DuckDB and Parquet instead of a database server
 
-Status: Proposed, 2026-12-23
+Status: Accepted, 2026-12-23
 
 ## Context
 

@@ -1,6 +1,6 @@
 # 0005: NEM time, interval ending, and intervention runs
 
-Status: Proposed, 2026-12-23
+Status: Accepted, 2026-12-23
 
 ## Decision
 

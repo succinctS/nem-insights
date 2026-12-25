@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { total, trade, type Battery } from "./battery";
+import { HISTORY, total, trade, tradeOnForecast, type Battery } from "./battery";
 
 const battery: Battery = { power: 12, hours: 1 / 12, efficiency: 1, wear: 0 };
 const run = (prices: number[], b: Battery) => {
@@ -56,5 +56,32 @@ describe("trade", () => {
     const b = { ...battery, wear: 3 };
     const trading = trade(prices, b);
     expect(total(trading, b, 0, 3).margin + total(trading, b, 3).margin).toBeCloseTo(total(trading, b).margin);
+  });
+});
+
+describe("tradeOnForecast", () => {
+  const b: Battery = { power: 12, hours: 2, efficiency: 0.85, wear: 5 };
+  const day = (low: number, high: number) => Array.from({ length: 288 }, (_, n) => (n >= 120 && n < 180 ? low : n >= 216 && n < 252 ? high : 60));
+  const same = Float64Array.from(Array.from({ length: 8 }, () => day(10, 200)).flat());
+
+  it("waits for enough history, then matches the best result when days repeat", () => {
+    const forecast = tradeOnForecast(same, b);
+    const start = HISTORY.least * 288;
+    expect(forecast.action.subarray(0, start).every((a) => a === 0)).toBe(true);
+    expect(total(forecast, b, start, 7 * 288).margin).toBeCloseTo(total(trade(same, b), b, start, 7 * 288).margin, 6);
+  });
+
+  it("never uses a later price", () => {
+    const surprise = same.slice();
+    surprise.fill(9000, 5 * 288 + 200, 5 * 288 + 210);
+    const [a, c] = [tradeOnForecast(same, b), tradeOnForecast(surprise, b)];
+    expect(c.action.subarray(0, 5 * 288 + 200)).toEqual(a.action.subarray(0, 5 * 288 + 200));
+    // It still sells into the spike once it is there.
+    expect(c.action.subarray(5 * 288 + 200, 5 * 288 + 210).every((x) => x === -1)).toBe(true);
+  });
+
+  it("cannot beat perfect foresight", () => {
+    const wild = same.map((p, n) => p + 80 * Math.sin(n * 1.7) * Math.cos(n / 37));
+    expect(total(tradeOnForecast(wild, b), b).margin).toBeLessThan(total(trade(wild, b), b).margin);
   });
 });

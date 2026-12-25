@@ -8,7 +8,14 @@ from datetime import date, datetime, timedelta
 
 import httpx
 
-from nem_insights.config import DISPATCH_IS, DISPATCH_SCADA, REGIONS, ROOFTOP_PREFIX
+from nem_insights.config import (
+    DISPATCH_IS,
+    DISPATCH_SCADA,
+    FCAS_MARKETS,
+    INTERCONNECTORS,
+    REGIONS,
+    ROOFTOP_PREFIX,
+)
 
 DAY = date(2026, 12, 21)
 UNITS = {"COAL1": ("NSW1", "Black coal", 4000.0), "WIND1": ("VIC1", "Wind", 1200.0),
@@ -25,26 +32,72 @@ def intervals(day: date = DAY) -> list[datetime]:
     return [start + timedelta(minutes=5 * n) for n in range(1, 289)]
 
 
-def dispatch_report(end: datetime, prices: dict[str, float] | None = None, extra=()) -> str:
-    stamp = f"{end:%Y/%m/%d %H:%M:%S}"
-    prices = prices or {}
+def table(name: str, version: int, rows: list[dict]) -> list[str]:
+    """One AEMO table: a header line that names the columns, then a line for each row."""
+    if not rows:
+        return []
+    report = f"{name},{version}"
+    return [f"I,{report},{','.join(rows[0])}"] + [
+        f"D,{report},{','.join(str(value) for value in row.values())}" for row in rows
+    ]
+
+
+def price_row(end: datetime, region: str, price: float = 50.0, intervention: int = 0) -> dict:
+    row = {"SETTLEMENTDATE": f'"{end:%Y/%m/%d %H:%M:%S}"', "RUNNO": 1, "REGIONID": region,
+           "INTERVENTION": intervention, "RRP": price}  # fmt: skip
+    return row | {f"{market}RRP": 1.5 for market in FCAS_MARKETS}
+
+
+def region_row(end: datetime, region: str, intervention: int = 0, **values: float) -> dict:
+    row = {"SETTLEMENTDATE": f'"{end:%Y/%m/%d %H:%M:%S}"', "RUNNO": 1, "REGIONID": region,
+           "INTERVENTION": intervention, "TOTALDEMAND": 1000, "AVAILABLEGENERATION": 2000,
+           "DISPATCHABLEGENERATION": 1000, "NETINTERCHANGE": 0, "SS_WIND_UIGF": 300,
+           "SS_WIND_CLEAREDMW": 240, "SS_SOLAR_UIGF": 100, "SS_SOLAR_CLEAREDMW": 100,
+           "BDU_ENERGY_STORAGE": 80}  # fmt: skip
+    return row | values
+
+
+def link_row(end: datetime, link: str, flow=0.0, export=500.0, imported=-500.0) -> dict:
+    return {"SETTLEMENTDATE": f'"{end:%Y/%m/%d %H:%M:%S}"', "RUNNO": 1, "INTERCONNECTORID": link,
+            "INTERVENTION": 0, "METEREDMWFLOW": flow, "MWFLOW": flow, "MWLOSSES": 0,
+            "EXPORTLIMIT": export, "IMPORTLIMIT": imported, "EXPORTGENCONID": f"{link}_OUT",
+            "IMPORTGENCONID": f"{link}_IN"}  # fmt: skip
+
+
+def constraint_row(end: datetime, name: str, value: float) -> dict:
+    return {"SETTLEMENTDATE": f'"{end:%Y/%m/%d %H:%M:%S}"', "RUNNO": 1, "CONSTRAINTID": name,
+            "INTERVENTION": 0, "RHS": 100, "MARGINALVALUE": value}  # fmt: skip
+
+
+def dispatch_report(
+    end: datetime,
+    prices: dict[str, float] | None = None,
+    extra=(),
+    regions: dict[str, dict] | None = None,
+    links: dict[str, tuple] | None = None,
+    constraints: dict[str, float] | None = None,
+) -> str:
+    prices, regions, links = prices or {}, regions or {}, links or {}
+    constraints = {"SLACK": 0} | (constraints or {})
     return mms(
-        "I,DISPATCH,PRICE,5,SETTLEMENTDATE,RUNNO,REGIONID,DISPATCHINTERVAL,INTERVENTION,RRP",
-        *(f'D,DISPATCH,PRICE,5,"{stamp}",1,{r},1,0,{prices.get(r, 50.0)}' for r in REGIONS),
-        "I,DISPATCH,REGIONSUM,9,SETTLEMENTDATE,RUNNO,REGIONID,DISPATCHINTERVAL,INTERVENTION,"
-        "TOTALDEMAND,AVAILABLEGENERATION,DISPATCHABLEGENERATION,NETINTERCHANGE",
-        *(f'D,DISPATCH,REGIONSUM,9,"{stamp}",1,{r},1,0,1000,2000,1000,0' for r in REGIONS),
+        *table("DISPATCH,PRICE", 5, [price_row(end, r, prices.get(r, 50.0)) for r in REGIONS]),
+        *table("DISPATCH,REGIONSUM", 9,
+               [region_row(end, r, **regions.get(r, {})) for r in REGIONS]),
+        *table("DISPATCH,INTERCONNECTORRES", 3,
+               [link_row(end, name, *links.get(name, ())) for name in INTERCONNECTORS]),
+        *table("DISPATCH,CONSTRAINT", 5,
+               [constraint_row(end, name, value) for name, value in constraints.items()]),
         *extra,
-    )
+    )  # fmt: skip
 
 
-def scada_report(end: datetime) -> str:
+def scada_report(end: datetime, output: dict[str, float] | None = None) -> str:
     stamp = f"{end:%Y/%m/%d %H:%M:%S}"
+    output = output or {unit: mw for unit, (_, _, mw) in UNITS.items()}
     return mms(
         "I,DISPATCH,UNIT_SCADA,1,SETTLEMENTDATE,DUID,SCADAVALUE,LASTCHANGED",
-        *(f'D,DISPATCH,UNIT_SCADA,1,"{stamp}",{u},{mw},"{stamp}"'
-          for u, (_, _, mw) in UNITS.items()),
-    )  # fmt: skip
+        *(f'D,DISPATCH,UNIT_SCADA,1,"{stamp}",{u},{mw},"{stamp}"' for u, mw in output.items()),
+    )
 
 
 def rooftop_report(end: datetime) -> str:
@@ -103,13 +156,19 @@ class FakeNemWeb:
         content = zipped(rooftop_files(start, 7 * 48))
         self.files[f"/REPORTS/ARCHIVE/ROOFTOP_PV/ACTUAL/{name}"] = content
 
-    def publish_archive(self, day: date = DAY, reports: dict[datetime, str] | None = None) -> None:
+    def publish_archive(
+        self,
+        day: date = DAY,
+        reports: dict[datetime, str] | None = None,
+        scada: dict[datetime, str] | None = None,
+    ) -> None:
+        """A finished day. `reports` and `scada` replace the standard report for an interval."""
         ends = intervals(day)
-        reports = reports or {}
+        special = {DISPATCH_IS: reports or {}, DISPATCH_SCADA: scada or {}}
         for feed, make in ((DISPATCH_IS, dispatch_report), (DISPATCH_SCADA, scada_report)):
             inner = {}
             for n, end in enumerate(ends):
-                text = reports.get(end) if feed is DISPATCH_IS else None
+                text = special[feed].get(end)
                 stem = f"{feed.prefix}_{end:%Y%m%d%H%M}_{n:016d}"
                 inner[f"{stem}.zip"] = zipped({f"{stem}.CSV": text or make(end)})
             path = f"/REPORTS/ARCHIVE/{feed.directory}/{feed.archive_name(day)}"

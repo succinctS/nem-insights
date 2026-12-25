@@ -1,6 +1,6 @@
 # 0007: Quality checks that block publication, and a lineage record per run
 
-Status: Proposed, 2026-12-23
+Status: Accepted, 2026-12-23
 
 ## Decision
 

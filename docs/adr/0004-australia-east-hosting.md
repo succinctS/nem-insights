@@ -1,6 +1,6 @@
 # 0004: Container Apps job and blob static website in Australia East
 
-Status: Proposed, 2026-12-23. Nothing is deployed.
+Status: Accepted, 2026-12-23. Design only: nothing is deployed, and creating it needs the owner's go-ahead on cost.
 
 ## Context
 

@@ -1,6 +1,6 @@
 # 0009: The battery calculator finds the best possible result with hindsight
 
-Status: Proposed, 2026-12-23
+Status: Accepted, 2026-12-23. The rejection of a forecast strategy is superseded by [0012](0012-network-curtailment-and-batteries.md).
 
 ## Decision
 
